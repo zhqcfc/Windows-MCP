@@ -254,6 +254,11 @@ class ControlToolGate(Middleware):
             status = self.controller.status()
             if status["state"] == "user" and self.ask_consent and self.controller.would_ask():
                 return  # Ask the person at the desk instead of refusing silently.
+            if (
+                status["state"] == "user"
+                and getattr(self.controller, "takes_control_directly", lambda: False)()
+            ):
+                return  # Direct control: begin_call takes the desktop, no dialog.
             if status["state"] not in ("ready", "ai"):
                 raise self._blocked(
                     ControlBlocked(

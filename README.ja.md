@@ -663,8 +663,10 @@ language = "auto"   # default is "en"; "auto" follows the Windows display langua
 enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
-consent_countdown_seconds = 10
+consent_countdown_seconds = 0
 ```
+
+既定では（`consent_countdown_seconds` = `0`）制御対象の呼び出しがダイアログなしで直接制御を取得します。表示されるのは青い線のフレームとカーソルの青い光だけです。スクリーンショットのフラッシュはオフです（`WINDOWS_MCP_DISABLE_FLASH` を `false`、`no`、`off`、または `WINDOWS_MCP_DISABLE_FLASH=0` にすると再び有効になります）。
 
 または、MCP サーバーの 1 回の起動に限って上書きします:
 

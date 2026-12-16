@@ -6,9 +6,6 @@
         "*"
       ],
       "gui": {
-        "title": "L'IA contrôle cet ordinateur",
-        "mouse_hint": "Déplacez la souris sur une distance significative",
-        "hint": "ou appuyez sur {shortcut} pour reprendre le contrôle",
         "consent_title": "L'IA est sur le point de prendre le contrôle de cet ordinateur",
         "consent_note": "Si vous continuez à utiliser l'ordinateur sans répondre, vous gardez le contrôle.",
         "consent_countdown": "Démarrage dans {seconds} s",

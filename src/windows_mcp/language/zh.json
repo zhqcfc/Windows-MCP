@@ -7,9 +7,6 @@
         "zh-SG"
       ],
       "gui": {
-        "title": "AI 正在控制这台电脑",
-        "mouse_hint": "移动鼠标一段距离",
-        "hint": "或按 {shortcut} 接管",
         "consent_title": "AI 即将接管这台电脑",
         "consent_note": "如果你不作答而继续使用电脑，控制权仍在你手上。",
         "consent_countdown": "{seconds} 秒后开始",
@@ -95,9 +92,6 @@
         "zh-MO"
       ],
       "gui": {
-        "title": "AI 正在控制這台電腦",
-        "mouse_hint": "移動滑鼠一段距離",
-        "hint": "或按 {shortcut} 接管",
         "consent_title": "AI 即將接管這台電腦",
         "consent_note": "如果你不作答而繼續使用電腦，控制權仍在你手上。",
         "consent_countdown": "{seconds} 秒後開始",

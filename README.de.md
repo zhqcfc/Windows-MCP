@@ -687,8 +687,10 @@ Konfigurieren Sie sie in `~/.windows-mcp/config.toml` (oder deaktivieren Sie sie
 enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
-consent_countdown_seconds = 10
+consent_countdown_seconds = 0
 ```
+
+Standardmäßig (`consent_countdown_seconds` = `0`) übernimmt ein gesteuerter Aufruf die Kontrolle direkt ohne Dialog; nur ein blauer Linienrahmen und ein blaues Cursor-Leuchten werden gezeigt, und der Screenshot-Blitz ist aus (`WINDOWS_MCP_DISABLE_FLASH` auf `false`, `no` oder `off` bzw. `WINDOWS_MCP_DISABLE_FLASH=0` schaltet ihn wieder ein).
 
 Oder überschreiben Sie sie für einen einzelnen Start des MCP-Servers:
 

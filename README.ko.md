@@ -684,8 +684,10 @@ Windows 화면 이름에 대한 수정을 환영합니다.
 enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
-consent_countdown_seconds = 10
+consent_countdown_seconds = 0
 ```
+
+기본값(`consent_countdown_seconds` = `0`)에서는 제어 대상 호출이 대화 상자 없이 직접 제어권을 가져옵니다. 파란색 선 프레임과 커서의 파란 빛만 표시되며 스크린샷 플래시는 꺼져 있습니다(`WINDOWS_MCP_DISABLE_FLASH`를 `false`, `no`, `off` 또는 `WINDOWS_MCP_DISABLE_FLASH=0`으로 설정하면 다시 켜집니다).
 
 또는 MCP 서버를 한 번 실행할 때만 재정의합니다.
 

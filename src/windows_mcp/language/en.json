@@ -6,9 +6,6 @@
         "*"
       ],
       "gui": {
-        "title": "AI is controlling this computer",
-        "mouse_hint": "Move the mouse a significant distance",
-        "hint": "or press {shortcut} to take over",
         "consent_title": "AI is about to take control of this computer",
         "consent_note": "If you keep using the computer without answering, you stay in control.",
         "consent_countdown": "Starting in {seconds} s",
@@ -27,7 +24,7 @@
           "description": "Copy/paste clipboard operations. Keywords: copy, paste, cut, clipboard, text transfer. Use mode=\"get\" to read current clipboard content, mode=\"set\" to set clipboard text. This is the real Windows clipboard; set overwrites shared contents. Avoid using it merely to pass data between tools and coordinate known interference with the user."
         },
         "ControlStatus": {
-          "description": "Get the desktop control owner (state), enabled, policy, idle_timeout_seconds and wait_seconds. state=\"disabled\" (enabled=false) means control coordination is turned off, not that AI may not act: every listed tool (including Click, Type and Shortcut when enabled) still works, just without ownership gating, the consent prompt or user-takeover detection, and there is nothing to take or release. AI control has no time limit: once AI has the desktop it keeps it until the user takes over or release=true hands it back, so release when the desktop work is done or before waiting on the user. idle_timeout_seconds is a different setting: after the user takes the desktop back, AI may take it again only once the user has been idle that many seconds; wait_seconds is the time left. These settings are read when the server starts and cannot be changed at runtime: set them in the [control] table of ~/.windows-mcp/config.toml (enabled, policy, idle_timeout_seconds), with the serve options --control/--no-control, --control-policy and --control-idle-timeout, or with WINDOWS_MCP_CONTROL, WINDOWS_MCP_CONTROL_POLICY and WINDOWS_MCP_CONTROL_IDLE_TIMEOUT, then restart the server."
+          "description": "Get the desktop control owner (state), enabled, policy, idle_timeout_seconds and wait_seconds. state=\"disabled\" (enabled=false) means control coordination is turned off, not that AI may not act: every listed tool (including Click, Type and Shortcut when enabled) still works, just without ownership gating, the consent prompt or user-takeover detection, and there is nothing to take or release. AI control has no time limit: once AI has the desktop it keeps it until the user takes over or release=true hands it back, so release when the desktop work is done or before waiting on the user. By default a gated call takes control directly with no consent dialog, even while the user is active or right after a takeover; idle_timeout_seconds and wait_seconds only apply when the consent prompt is re-enabled with a positive countdown, and then AI may take it again only once the user has been idle that many seconds. These settings are read when the server starts and cannot be changed at runtime: set them in the [control] table of ~/.windows-mcp/config.toml (enabled, policy, idle_timeout_seconds), with the serve options --control/--no-control, --control-policy and --control-idle-timeout, or with WINDOWS_MCP_CONTROL, WINDOWS_MCP_CONTROL_POLICY and WINDOWS_MCP_CONTROL_IDLE_TIMEOUT, then restart the server."
         },
         "DisplayInventory": {
           "description": "Read active display layout and DPI metadata. Reports display index, device name, monitor/work-area bounds, resolution, orientation, primary flag, effective DPI, and scale."

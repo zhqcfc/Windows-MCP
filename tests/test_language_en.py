@@ -52,17 +52,12 @@ def _param_descriptions(func: Callable) -> dict[str, str]:
 def test_en_json_matches_the_on_screen_prompts() -> None:
     # The prompts are also written in the code, so a change to one side alone
     # would leave the copy translations come from describing the old text.
-    from windows_mcp.desktop import control_consent, control_overlay_art
+    from windows_mcp.desktop import control_consent
 
     prompts = _load_en()["gui"]
-    notice = control_overlay_art._NOTICE_DEFAULTS
-
-    assert prompts["title"] == notice["title"]
-    assert prompts["mouse_hint"] == notice["mouse_hint"]
-    # The notice holds the shortcut in a placeholder the code fills in.
-    assert prompts["hint"].replace("{shortcut}", notice["shortcut"]) == notice["hint"].replace(
-        "{shortcut}", notice["shortcut"]
-    )
+    # No "AI is controlling" banner text remains; only the opt-in consent
+    # dialog (consent_countdown_seconds > 0) still has on-screen words.
+    assert set(prompts) == set(control_consent._TEXT)
     for key, value in control_consent._TEXT.items():
         assert prompts[key] == value, key
 

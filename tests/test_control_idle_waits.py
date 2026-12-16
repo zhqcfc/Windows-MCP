@@ -285,7 +285,7 @@ def test_indicator_change_wakes_a_parked_owner(monkeypatch):
     monkeypatch.setattr(
         control_overlay,
         "_build_layers",
-        lambda rects, pending, beat=None, notice=True: ([Layer()], Layer()),
+        lambda rects, beat=None: ([Layer()], Layer()),
     )
     monkeypatch.setattr(control_overlay._user32, "GetCursorPos", lambda ptr: True)
     control_overlay.stop()

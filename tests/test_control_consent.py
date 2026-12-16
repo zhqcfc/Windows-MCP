@@ -12,6 +12,7 @@ from windows_mcp.tools.control_notifications import ControlNotifier, ControlTool
 
 def _ready_owner() -> control.ControlCoordinator:
     owner = control.ControlCoordinator()
+    owner.consent_countdown_seconds = 10  # Prompt is opt-in; default is direct.
     owner._state = "ready"
     return owner
 
@@ -232,7 +233,7 @@ def test_countdown_survives_a_mistyped_placeholder():
     assert control_consent._countdown("{seconds} 秒后开始", 5) == "5 秒后开始"
 
 
-def test_consent_shows_amber_edges_without_notice_or_cursor(monkeypatch):
+def test_consent_shows_blue_frame_without_cursor_glow(monkeypatch):
     built, shown = [], []
 
     class FakeLayer:
@@ -257,8 +258,8 @@ def test_consent_shows_amber_edges_without_notice_or_cursor(monkeypatch):
         def close(self):
             pass
 
-    def build(rects, amber, beat=None, notice=True):
-        built.append((amber, notice))
+    def build(rects, beat=None):
+        built.append(rects)
         return [FakeLayer("edge")], FakeLayer("ring")
 
     monkeypatch.setattr(control_overlay, "_monitor_rects", lambda: ((0, 0, 800, 600),))
@@ -268,10 +269,10 @@ def test_consent_shows_amber_edges_without_notice_or_cursor(monkeypatch):
     control_overlay.start()
     try:
         control_overlay.set_consent(True)
-        assert built == [(True, False)] and shown == ["edge"]
+        assert len(built) == 1 and shown == ["edge"]  # Frame only, no cursor glow.
         control_overlay.set_consent(False)
         control_overlay.set_active(True)
-        assert built[-1] == (False, True) and "ring" in shown
+        assert "ring" in shown
     finally:
         control_overlay.stop()
 
@@ -288,3 +289,53 @@ def test_ai_control_never_expires_until_released(monkeypatch):
     assert owner.release()["state"] == "ready"
     assert owner.release()["state"] == "ready"  # Idempotent.
     assert not owner.open_consent()  # Release keeps consent until the person takes over.
+
+
+def test_default_is_direct_control_with_no_prompt():
+    owner = control.ControlCoordinator()
+    assert owner.consent_countdown_seconds == 0
+    assert owner.takes_control_directly() and not owner.would_ask()
+    assert not owner.open_consent()
+
+
+def test_direct_control_takes_over_while_user_is_active():
+    owner = control.ControlCoordinator()  # Default: direct, no dialog.
+    owner._state = "ready"
+    _physical_input(owner)
+    assert owner.status()["state"] == "user"
+    # No idle wait and no prompt: the gated call itself takes the desktop.
+    owner.end_call(owner.begin_call("Click"))
+    assert owner.status()["state"] == "ai"
+
+
+def test_direct_control_retakes_after_user_takeover():
+    owner = control.ControlCoordinator()
+    owner._state = "ready"
+    owner.end_call(owner.begin_call("Click"))
+    owner._handle(("hotkey",))  # User takes the desktop back mid-period.
+    assert owner.status()["state"] == "user"
+    owner.end_call(owner.begin_call("Click"))  # Next call retakes directly.
+    assert owner.status()["state"] == "ai"
+
+
+@pytest.mark.asyncio
+async def test_gate_never_asks_by_default():
+    owner = control.ControlCoordinator()
+    owner._state = "ready"
+    _physical_input(owner)
+    assert owner.status()["state"] == "user"
+    asked, effects = [], []
+    mcp = FastMCP("direct")
+    mcp.add_middleware(
+        ControlToolGate(
+            owner, ControlNotifier(owner), ask_consent=lambda s: asked.append(s) or "deny"
+        )
+    )
+
+    @mcp.tool(name="Click")
+    def click():
+        effects.append("clicked")
+
+    async with Client(mcp) as client:
+        await client.call_tool("Click")
+    assert asked == [] and effects == ["clicked"]

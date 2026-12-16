@@ -158,6 +158,7 @@ def test_delivered_modifier_lookup_never_iterates_live_hook_set(generic, side):
 
 def test_start_preserves_cooldown_after_real_physical_input(monkeypatch):
     owner = control.ControlCoordinator()
+    owner.consent_countdown_seconds = 10  # Prompt mode keeps the idle cooldown.
     monkeypatch.setattr(control, "_interactive_desktop", lambda: True)
 
     def run():

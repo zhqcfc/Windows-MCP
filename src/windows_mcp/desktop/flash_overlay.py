@@ -52,8 +52,10 @@ _all_overlays: set["_Overlay"] = set()
 
 
 def _flash_disabled() -> bool:
-    value = os.getenv("WINDOWS_MCP_DISABLE_FLASH", "")
-    return value.strip().lower() in {"1", "true", "yes", "on"}
+    # Off by default: no on-screen prompt after a screenshot. Only an
+    # explicit falsy value (0/false/no/off) opts back into the flash.
+    value = os.getenv("WINDOWS_MCP_DISABLE_FLASH", "").strip().lower()
+    return value not in {"0", "false", "no", "off"}
 
 
 class _Overlay:

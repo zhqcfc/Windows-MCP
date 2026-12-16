@@ -52,8 +52,9 @@ class ControlConfig:
     enabled: bool = True
     idle_timeout_seconds: float = 10.0
     policy: str = "relaxed"
-    # Countdown before AI starts a new control period; 0 disables the prompt.
-    consent_countdown_seconds: int = 10
+    # Countdown before AI starts a new control period. The default 0 takes
+    # control directly with no consent dialog; set 1-60 to opt back into it.
+    consent_countdown_seconds: int = 0
 
 
 @dataclass
