@@ -207,7 +207,10 @@ def test_on_screen_prompts_are_english_until_translated() -> None:
 
     assert prompts["consent_allow"] != english["consent_allow"]
     # A placeholder holds a value the code fills in, so a translation keeps it.
-    assert "{shortcut}" in prompts["hint"] and prompts["hint"] != english["hint"]
+    assert (
+        "{seconds}" in prompts["consent_countdown"]
+        and prompts["consent_countdown"] != english["consent_countdown"]
+    )
 
 
 @pytest.mark.parametrize(
