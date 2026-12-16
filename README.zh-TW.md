@@ -664,8 +664,10 @@ language = "auto"   # default is "en"; "auto" follows the Windows display langua
 enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
-consent_countdown_seconds = 10
+consent_countdown_seconds = 0
 ```
+
+預設（`consent_countdown_seconds` = `0`）受控工具直接接管，不彈授權視窗；畫面上只有高亮藍色線條邊框和滑鼠藍色高亮，截圖閃邊預設關（把 `WINDOWS_MCP_DISABLE_FLASH` 設為 `false`、`no`、`off` 或 `WINDOWS_MCP_DISABLE_FLASH=0` 可恢復）。
 
 或針對單次 MCP 伺服器啟動覆寫設定：
 

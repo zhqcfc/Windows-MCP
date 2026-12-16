@@ -688,8 +688,10 @@ Configurez-le dans `~/.windows-mcp/config.toml` (ou désactivez-le entièrement 
 enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
-consent_countdown_seconds = 10
+consent_countdown_seconds = 0
 ```
+
+Par défaut (`consent_countdown_seconds` = `0`), un appel contrôlé prend le contrôle directement sans dialogue ; seuls un cadre en ligne bleue et un halo bleu autour du curseur sont affichés, et le flash de capture est désactivé (`WINDOWS_MCP_DISABLE_FLASH` à `false`, `no` ou `off`, ou `WINDOWS_MCP_DISABLE_FLASH=0`, le réactive).
 
 Ou remplacez-le pour un seul lancement du serveur MCP :
 

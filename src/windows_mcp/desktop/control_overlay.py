@@ -16,14 +16,11 @@ from windows_mcp.desktop import flash_overlay
 from windows_mcp.desktop.control_overlay_art import (
     _BORDER,
     _CURSOR_SIZE,
-    _NOTICE_GLOW_PAD,
     _RIPPLE_FRAMES,
     _RIPPLE_SIZE,
     _breath_opacity,
     _cursor_bitmap,
     _edge_bitmap,
-    _notice_bitmap,
-    _notice_glow_bitmap,
     _ripple_frames,
 )
 from windows_mcp import uia
@@ -35,8 +32,7 @@ _ACK_TIMEOUT_SECONDS = 3.0
 _RIPPLE_SECONDS = 0.45
 _SW_HIDE = 0
 _WDA_EXCLUDEFROMCAPTURE = 0x00000011
-_BLUE = (45, 145, 255)
-_AMBER = (255, 170, 55)
+_BLUE = (45, 145, 255)  # The only indicator color, in every state.
 
 _user32 = ctypes.windll.user32
 # wintypes.POINT, not flash_overlay._POINT: ctypes.windll caches one user32 object per
@@ -167,9 +163,7 @@ def _monitor_rects() -> tuple[tuple[int, int, int, int], ...]:
 
 def _build_layers(
     rects: tuple[tuple[int, int, int, int], ...],
-    pending: bool,
     beat: Callable[[], None] | None = None,
-    notice: bool = True,
 ) -> tuple[list[_Layer], _Layer]:
     """Build the indicator layers; *beat* is called after each layer is made.
 
@@ -179,7 +173,7 @@ def _build_layers(
     """
     if not rects:
         raise RuntimeError("no display available for AI control indicator")
-    color = _AMBER if pending else _BLUE
+    color = _BLUE
     layers: list[_Layer] = []
     try:
         for index, (left, top, right, bottom) in enumerate(rects):
@@ -204,38 +198,6 @@ def _build_layers(
                     )
                     if beat is not None:
                         beat()
-            banner = _notice_bitmap(width) if notice else None
-            if banner is not None:
-                notice_width, notice_height, bitmap = banner
-                # Narrow monitors retain the aura without letting its window spill onto a neighbor.
-                glow_pad = min(_NOTICE_GLOW_PAD, (width - notice_width) // 2)
-                if height <= border + notice_height + 2 * glow_pad:
-                    continue
-                notice_x = left + (width - notice_width) // 2
-                notice_y = top + border + glow_pad
-                layers.append(
-                    _Layer(
-                        notice_x - glow_pad,
-                        notice_y - glow_pad,
-                        notice_width + 2 * glow_pad,
-                        notice_height + 2 * glow_pad,
-                        _notice_glow_bitmap(notice_width, notice_height, color, glow_pad),
-                        f"{index}_notice_glow",
-                    )
-                )
-                layers.append(
-                    _Layer(
-                        notice_x,
-                        notice_y,
-                        notice_width,
-                        notice_height,
-                        bitmap,
-                        f"{index}_notice",
-                        breathes=False,
-                    )
-                )
-                if beat is not None:
-                    beat()
         point = wintypes.POINT()
         if not _user32.GetCursorPos(ctypes.byref(point)):
             raise RuntimeError("cannot locate cursor for AI control indicator")
@@ -450,25 +412,24 @@ class _Indicator:
                         return
                     active, pending = self.active, self.pending
                     suspended, version = self.suspended, self.version
-                    # A consent prompt shows amber edges alone; its dialog explains them.
+                    # Blue line frame only: no banner, no text. The cursor
+                    # glow follows only while AI actually holds the desktop.
                     shown = active or self.consent
-                    amber = pending or not active
+                    cursor_hidden = pending or not active
                     ripple, self.ripple = self.ripple, None
                 if shown:
                     if not was_shown:
                         breath_started = time.monotonic()
                     current_rects = _monitor_rects()
-                    if ring is None or current_rects != rects or mode != (amber, active):
+                    if ring is None or current_rects != rects or mode != (cursor_hidden, active):
                         for layer in reversed(layers):
                             layer.close()
                         layers = []
                         if ring:
                             ring.close()
                             ring = None
-                        layers, ring = _build_layers(
-                            current_rects, amber, beat=self._beat, notice=active
-                        )
-                        rects, mode = current_rects, (amber, active)
+                        layers, ring = _build_layers(current_rects, beat=self._beat)
+                        rects, mode = current_rects, (cursor_hidden, active)
                         visible = False
                     if suspended:
                         if visible:
@@ -481,15 +442,15 @@ class _Indicator:
                         for layer in layers:
                             if layer.breathes:
                                 layer.set_opacity(opacity)
-                        if not amber:
+                        if not cursor_hidden:
                             ring.set_opacity(opacity)
                         if not visible:
                             for layer in layers:
                                 layer.show()
-                            if not amber:
+                            if not cursor_hidden:
                                 ring.show()
                             visible = True
-                        if not amber:
+                        if not cursor_hidden:
                             point = wintypes.POINT()
                             if _user32.GetCursorPos(ctypes.byref(point)):
                                 ring.move(point.x - _CURSOR_SIZE // 2, point.y - _CURSOR_SIZE // 2)
@@ -504,7 +465,7 @@ class _Indicator:
                 if ripple is not None:
                     ripple_point, ripple_start = ripple, time.monotonic()
                 frame = -1
-                if ripple_start is not None and visible and not amber:
+                if ripple_start is not None and visible and not cursor_hidden:
                     elapsed = time.monotonic() - ripple_start
                     frame = int(elapsed / _RIPPLE_SECONDS * _RIPPLE_FRAMES)
                 if 0 <= frame < _RIPPLE_FRAMES:
@@ -639,7 +600,7 @@ def set_active(active: bool, *, generation: int | None = None) -> bool:
 
 
 def set_pending(pending: bool, *, generation: int | None = None) -> bool:
-    """Use amber edge indication without cursor following during takeover check."""
+    """Use the blue line frame without cursor following during takeover check."""
     with _capture_lock:
         with _lock:
             indicator = _instance
@@ -649,7 +610,7 @@ def set_pending(pending: bool, *, generation: int | None = None) -> bool:
 
 
 def set_consent(consent: bool) -> bool:
-    """Show amber edges, without notice or cursor glow, while consent is asked."""
+    """Show the blue line frame, without cursor glow, while consent is asked."""
     with _capture_lock:
         with _lock:
             indicator = _instance

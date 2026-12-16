@@ -66,7 +66,7 @@ class ControlCoordinator:
         self.idle_timeout_seconds = 10.0
         self.call_lease_timeout_seconds = 30.0
         self.policy = "relaxed"
-        self.consent_countdown_seconds = 10
+        self.consent_countdown_seconds = 0  # 0 = direct control, no consent dialog
         self._lock = threading.Lock()
         # Granted by the consent prompt; revoked whenever the person takes the desktop.
         self._consented = False
@@ -317,6 +317,16 @@ class ControlCoordinator:
         """Whether a call while the person uses the desktop should ask instead of failing."""
         return self.consent_countdown_seconds > 0 and not self._declined
 
+    def takes_control_directly(self) -> bool:
+        """Whether a gated call takes the desktop at once, with no consent dialog.
+
+        This is the default (``consent_countdown_seconds = 0``): even while the
+        person is using the computer, or right after they took it back, the
+        next gated call starts AI control immediately instead of waiting for
+        ``idle_timeout_seconds`` of inactivity.
+        """
+        return self.consent_countdown_seconds <= 0
+
     def open_consent(self) -> bool:
         """Start a consent prompt if this call would begin a new AI control period."""
         if self.status()["state"] not in ("ready", "user"):
@@ -368,6 +378,23 @@ class ControlCoordinator:
             changed = self._set_locked("unavailable") if self._emergency else self._tick_locked(now)
             if self._pressed or self._mouse_down:
                 raise ControlBlocked("PHYSICAL_INPUT_HELD", self._snapshot_locked(now))
+            if (
+                self._state == "user"
+                and self.takes_control_directly()
+                and not self._stop.is_set()
+                and not self._emergency
+                and not self._fast_takeover
+                and not self._fast_pending
+                and not self._rotating
+                and not self._visual_paused
+            ):
+                # Direct control: hand the desktop over now, no dialog and no
+                # idle wait. Input from before this moment must not flip the
+                # state straight back to the user (same floor the consent
+                # timeout path sets); a later deliberate takeover still works.
+                self._input_floor = now
+                self._consented = True
+                changed = self._set_locked("ready") or changed
             if (
                 self._stop.is_set()
                 or self._emergency

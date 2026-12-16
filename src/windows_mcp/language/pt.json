@@ -7,9 +7,6 @@
         "*"
       ],
       "gui": {
-        "title": "A IA está controlando este computador",
-        "mouse_hint": "Mova o mouse por uma distância significativa",
-        "hint": "ou pressione {shortcut} para assumir o controle",
         "consent_title": "A IA está prestes a assumir o controle deste computador",
         "consent_note": "Se você continuar usando o computador sem responder, o controle continua com você.",
         "consent_countdown": "Iniciando em {seconds} s",

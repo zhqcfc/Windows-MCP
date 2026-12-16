@@ -36,17 +36,17 @@ def _reset_active_overlay():
 
 
 class TestFlashDisabled:
-    def test_default_is_enabled(self, monkeypatch):
+    def test_default_is_disabled(self, monkeypatch):
         monkeypatch.delenv("WINDOWS_MCP_DISABLE_FLASH", raising=False)
-        assert flash_overlay._flash_disabled() is False
+        assert flash_overlay._flash_disabled() is True
 
     @pytest.mark.parametrize("value", ["1", "true", "yes", "on", "TRUE", " On "])
     def test_truthy_values_disable(self, monkeypatch, value):
         monkeypatch.setenv("WINDOWS_MCP_DISABLE_FLASH", value)
         assert flash_overlay._flash_disabled() is True
 
-    @pytest.mark.parametrize("value", ["0", "false", "no", "off", ""])
-    def test_falsy_values_keep_enabled(self, monkeypatch, value):
+    @pytest.mark.parametrize("value", ["0", "false", "no", "off"])
+    def test_falsy_values_opt_back_in(self, monkeypatch, value):
         monkeypatch.setenv("WINDOWS_MCP_DISABLE_FLASH", value)
         assert flash_overlay._flash_disabled() is False
 
@@ -80,7 +80,7 @@ class TestShowCaptureFlash:
 
     def test_empty_monitor_rects_skips_thread(self, monkeypatch):
         """Full-screen path with zero monitors must not start a thread."""
-        monkeypatch.delenv("WINDOWS_MCP_DISABLE_FLASH", raising=False)
+        monkeypatch.setenv("WINDOWS_MCP_DISABLE_FLASH", "0")  # Opt back in.
         # Patch on the real uia module — ``import windows_mcp.uia as uia`` resolves
         # via the cached parent-package attribute once another test has imported
         # the package, so monkeypatching sys.modules is not reliable on its own.
@@ -93,7 +93,7 @@ class TestShowCaptureFlash:
         assert flash_overlay._active_overlay is None
 
     def test_region_capture_passes_single_rect(self, monkeypatch):
-        monkeypatch.delenv("WINDOWS_MCP_DISABLE_FLASH", raising=False)
+        monkeypatch.setenv("WINDOWS_MCP_DISABLE_FLASH", "0")  # Opt back in.
 
         captured = {}
 
@@ -122,7 +122,7 @@ class TestShowCaptureFlash:
 
     def test_full_screen_capture_enumerates_monitors(self, monkeypatch):
         """When capture_rect is None the helper must read uia.GetMonitorsRect."""
-        monkeypatch.delenv("WINDOWS_MCP_DISABLE_FLASH", raising=False)
+        monkeypatch.setenv("WINDOWS_MCP_DISABLE_FLASH", "0")  # Opt back in.
         import windows_mcp.uia
 
         monkeypatch.setattr(
@@ -150,7 +150,7 @@ class TestShowCaptureFlash:
 
     def test_overlapping_calls_cancel_prior_overlay(self, monkeypatch):
         """Second call must signal the prior overlay's stop_event so it can be torn down."""
-        monkeypatch.delenv("WINDOWS_MCP_DISABLE_FLASH", raising=False)
+        monkeypatch.setenv("WINDOWS_MCP_DISABLE_FLASH", "0")  # Opt back in.
 
         class _StubThread:
             def __init__(self, *a, **kw):

@@ -687,8 +687,10 @@ Configure-o em `~/.windows-mcp/config.toml` (ou desative-o completamente com `en
 enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
-consent_countdown_seconds = 10
+consent_countdown_seconds = 0
 ```
+
+Por padrão (`consent_countdown_seconds` = `0`), uma chamada controlada assume o controle diretamente, sem diálogo; apenas uma moldura de linha azul e um brilho azul no cursor são mostrados, e o flash de captura fica desligado (`WINDOWS_MCP_DISABLE_FLASH` como `false`, `no` ou `off`, ou `WINDOWS_MCP_DISABLE_FLASH=0`, o reativa).
 
 Ou substitua a configuração para uma única inicialização do servidor MCP:
 

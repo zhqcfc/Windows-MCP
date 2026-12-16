@@ -1,4 +1,4 @@
-"""AI label on the cursor glow and the ripple that marks each AI click."""
+"""Blue cursor glow with no label, and the ripple that marks each AI click."""
 
 import time
 
@@ -12,12 +12,15 @@ def _alpha(bgra: bytes, width: int, x: int, y: int) -> int:
     return bgra[(y * width + x) * 4 + 3]
 
 
-def test_cursor_label_sits_above_right_of_the_hotspot():
+def test_cursor_glow_has_no_label():
     size = control_overlay_art._CURSOR_SIZE
     glow = control_overlay_art._cursor_bitmap((45, 145, 255))
     half = size // 2
-    assert _alpha(glow, size, half + 14, half - 12) == 255  # Opaque label.
-    assert _alpha(glow, size, half - 14, half + 14) < 255  # Arrow side keeps the soft glow.
+    # Where the old opaque "AI" label sat there is now only soft glow, and
+    # the aura is symmetric: no text anywhere on it.
+    assert _alpha(glow, size, half + 14, half - 12) < 255
+    assert _alpha(glow, size, half + 14, half - 12) == _alpha(glow, size, half - 15, half - 12)
+    assert max(glow[3::4]) < 255
 
 
 def test_ripple_grows_and_fades():

@@ -624,8 +624,9 @@ openssl req -x509 -newkey rsa:4096 \
 
 ### Tool description language
 
-The server instructions, tool descriptions and the two on-screen prompts (the
-"AI is controlling this computer" notice and the takeover dialog) are in English by default.
+The server instructions, tool descriptions and the opt-in takeover dialog are in English by default.
+There is no on-screen banner: while AI controls the PC only a bright blue line frame
+around each screen and a blue glow around the cursor are shown.
 Set `language` to `auto` to follow the Windows display language when a translation for it
 ships with Windows-MCP, or to a tag such as `zh-CN`; anything not translated stays in English.
 Window titles, buttons and other screen text always come from Windows in its own language.
@@ -644,7 +645,7 @@ Translations live in `src/windows_mcp/language/`, one JSON file per language nam
 the language part of the tag (`en.json`, `zh.json`). Each file lists `variants`; a
 variant names the Windows tags it serves and holds `instructions`, `tools` (a tool's
 `description`, and `params` for parameter descriptions) and, optionally, the on-screen
-prompts (the takeover notice and dialog; anything it leaves out stays in English).
+prompts (the takeover dialog; anything it leaves out stays in English).
 `"*"` serves every tag of the
 language that no variant lists, so `en.json` covers en-US, en-GB and the rest:
 
@@ -683,7 +684,7 @@ Configure it in `~/.windows-mcp/config.toml` (or disable it entirely with `enabl
 enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
-consent_countdown_seconds = 10
+consent_countdown_seconds = 0
 ```
 
 Or override it for one MCP server launch:
@@ -710,8 +711,14 @@ own input; PowerShell scripts can also operate the UI. The separate screenshot f
 setting is unchanged. When control is enabled, the idle timer restarts with physical
 input, so shortening it does not allow gated calls while you keep using the computer.
 
-Before AI starts a new control period, the screen edges turn amber and a dialog
-counts down from `consent_countdown_seconds`. **Allow now** starts control at once,
+By default (`consent_countdown_seconds = 0`) a gated call takes control directly:
+no consent dialog, no idle wait, even while you are using the computer or right
+after you took it back. The only on-screen indication is the bright blue line
+frame and the blue cursor glow; there is no banner or other prompt, and the
+screenshot flash is off unless opted back in (see `WINDOWS_MCP_DISABLE_FLASH`).
+Set `consent_countdown_seconds` to 1-60 to opt back into the prompt: before AI
+starts a new control period, the blue frame shows and a dialog counts down.
+**Allow now** starts control at once,
 and input in the first second after it (your hand leaving the mouse) does not take the
 desktop back; the takeover hotkey still does. **Deny** (or closing the dialog) rejects the call with `CONTROL_DENIED`, and an
 unanswered countdown starts control, so unattended runs keep working. If you use the
@@ -720,8 +727,7 @@ call returns `USER_CONTROL`. Consent lasts until you take the desktop back; late
 calls do not ask again, even after the agent releases control. The prompt also appears while you
 are using the computer, instead of a silent `USER_CONTROL`. After you deny, ignore it
 while working, or take the desktop back from AI, calls return `USER_CONTROL` without
-asking until you have been idle for `idle_timeout_seconds`. Set
-`consent_countdown_seconds = 0` (0–60) to start control without asking.
+asking until you have been idle for `idle_timeout_seconds`.
 
 During AI control, small mouse movements remain blocked without pausing the current
 tool. Mouse takeover adds up the length of each relative raw-input movement,
@@ -807,7 +813,7 @@ All variables are optional unless noted. Set them via the `env` key in `claude_d
 | `WINDOWS_MCP_SCREENSHOT_BACKEND` | `auto` | Screenshot capture backend. Accepted values: `auto` (tries dxcam → mss → pillow in order), `dxcam`, `mss`, `pillow`. Use `mss` or `pillow` if `dxcam` is unavailable or causes issues on your GPU. |
 | `WINDOWS_MCP_DXCAM_IDLE_SECONDS` | `30` | Seconds the `dxcam` backend keeps a display's capture camera and its last frame (6–25 MB per display) after the most recent screenshot on it. Back-to-back screenshots within this window reuse the camera; after it, both are released and the next capture pays a one-off ~0.1 s setup. Unset or blank uses the default silently. A non-number, `nan`/`inf`, or a value `<= 0` logs a warning and uses the default. A value above the platform timer maximum (about 49.7 days) is clamped to it with a warning. Read once at startup. |
 | `WINDOWS_MCP_PROFILE_SNAPSHOT` | _(disabled)_ | Set to `1`, `true`, `yes`, or `on` to emit per-stage timing logs for Screenshot/Snapshot calls. Useful for diagnosing slow captures. |
-| `WINDOWS_MCP_DISABLE_FLASH` | _(disabled)_ | Set to `1`, `true`, `yes`, or `on` to suppress the orange-red glowing border that briefly highlights the captured area after every screenshot. The flash is rendered on a transparent always-on-top window *after* capture so it never appears in the captured image. |
+| `WINDOWS_MCP_DISABLE_FLASH` | _(disabled)_ | The orange-red screenshot flash is off by default; set to `0`, `false`, `no`, or `off` to opt back into the glowing border that briefly highlights the captured area after every screenshot. The flash is rendered on a transparent always-on-top window *after* capture so it never appears in the captured image. |
 | `WINDOWS_MCP_MERGE_WORD_NODES` | _(disabled)_ | Set to `1`, `true`, `yes`, or `on` to merge adjacent `Word` leaves on the same text line into one node. Electron/Chromium apps can report one word per glyph (each CJK character becomes its own node), which can dominate `Snapshot` output; merging keeps one clickable node per text run. Leave it off when you need to click individual words. |
 
 ### Excluding processes from UI Automation traversal
@@ -947,10 +953,10 @@ MCP Client can access the following tools to interact with Windows:
 - `Shortcut`: Press keyboard shortcuts (`Ctrl+c`, `Alt+Tab`, etc).
 - `Wait`: Pause for a non-negative duration in seconds, including fractional seconds.
 - `WaitFor`: Wait until text, an active window, an element, or a focused element appears by polling UI state inside one tool call.
-- `ControlStatus`: Read the desktop control owner and remaining user-idle wait; `release=true` ends AI control. It stays available when user takeover blocks new tool calls. AI control has no time limit: once a gated call takes the desktop, it stays with AI between calls until the agent releases it, the user takes over, or the server stops. `idle_timeout_seconds` is a different setting: after the user takes the desktop back, AI may take it again only once the user has been idle that long, and `wait_seconds` is the time left. The control settings are read when the server starts and cannot be changed at runtime; set them as described in [Desktop control](#desktop-control), then restart the server. During AI control, a visible edge and a cursor glow tagged `AI` indicate ownership, and each AI click shows a brief expanding ring at the click point; moving the physical mouse substantially or pressing `Ctrl+Alt+Shift+Backspace` returns control to the user until `idle_timeout_seconds` (10 by default) of inactivity. During screenshot capture, the indicator is temporarily hidden and physical input is released; any physical input during this interval preempts AI control, although `ControlStatus` can briefly still report `ai` until that event is processed. Stepwise desktop input stops at its next checkpoint, but an already-running external command (for example `PowerShell` or an `App` launch) may continue after takeover; this control gate does not cancel processes or undo completed side effects. On a detected hook fault, injected keys and mouse buttons are released asynchronously, so physical input can briefly overlap a still-held AI key or button. Windows may also silently remove a low-level hook without notifying this process; periodic hook replacement reduces but does not eliminate that undetected window. User takeover is therefore best-effort, not a security boundary or a guarantee of exclusive control.
+- `ControlStatus`: Read the desktop control owner and remaining user-idle wait; `release=true` ends AI control. It stays available when user takeover blocks new tool calls. AI control has no time limit: once a gated call takes the desktop, it stays with AI between calls until the agent releases it, the user takes over, or the server stops. `idle_timeout_seconds` is a different setting: by default a gated call retakes control directly with no dialog; the idle wait (`wait_seconds`) only applies when a positive `consent_countdown_seconds` re-enables the prompt. The control settings are read when the server starts and cannot be changed at runtime; set them as described in [Desktop control](#desktop-control), then restart the server. During AI control, a bright blue line frame and a blue cursor glow (no banner or label) indicate ownership, and each AI click shows a brief expanding ring at the click point; moving the physical mouse substantially or pressing `Ctrl+Alt+Shift+Backspace` returns control to the user until `idle_timeout_seconds` (10 by default) of inactivity. During screenshot capture, the indicator is temporarily hidden and physical input is released; any physical input during this interval preempts AI control, although `ControlStatus` can briefly still report `ai` until that event is processed. Stepwise desktop input stops at its next checkpoint, but an already-running external command (for example `PowerShell` or an `App` launch) may continue after takeover; this control gate does not cancel processes or undo completed side effects. On a detected hook fault, injected keys and mouse buttons are released asynchronously, so physical input can briefly overlap a still-held AI key or button. Windows may also silently remove a low-level hook without notifying this process; periodic hook replacement reduces but does not eliminate that undetected window. User takeover is therefore best-effort, not a security boundary or a guarantee of exclusive control.
   Sessionless MCP 2026-07-28 clients cannot receive unsolicited control-state logs; they should query `ControlStatus` when they need the current owner.
 - `DisplayInventory`: Read display layout, work areas, effective DPI, and scale metadata.
-- `Screenshot`: Fast screenshot-first desktop capture with cursor position, active/open windows, and an image. Skips UI tree extraction for speed and should be the default first call when you mainly need visual context. Supports `display=[0]` or `display=[0,1]` using zero-based active Windows display indices, and `region=[left, top, right, bottom]` (virtual-desktop pixel coordinates) to capture just that rectangle instead of the whole screen — cheaper on tokens when you already know which area matters. `region` takes precedence over `display` when both are given; an invalid or out-of-bounds region raises an error. After capture, a brief orange-red glowing border is drawn inside the captured area as a visual confirmation (set `WINDOWS_MCP_DISABLE_FLASH=1` to disable).
+- `Screenshot`: Fast screenshot-first desktop capture with cursor position, active/open windows, and an image. Skips UI tree extraction for speed and should be the default first call when you mainly need visual context. Supports `display=[0]` or `display=[0,1]` using zero-based active Windows display indices, and `region=[left, top, right, bottom]` (virtual-desktop pixel coordinates) to capture just that rectangle instead of the whole screen — cheaper on tokens when you already know which area matters. `region` takes precedence over `display` when both are given; an invalid or out-of-bounds region raises an error. After capture no flash is drawn by default (set `WINDOWS_MCP_DISABLE_FLASH=0` to opt back into the brief orange-red glowing border).
 - `Snapshot`: Full desktop state capture for workflows that need interactive element ids, scrollable regions, or `use_dom=True` browser extraction. Supports `use_vision=True` for including screenshots, `display=[0]` or `display=[0,1]` using zero-based active Windows display indices, and `region=[left, top, right, bottom]` (virtual-desktop pixel coordinates) to inspect just that rectangle instead of the whole screen; `region` takes precedence over `display` when both are given, and an invalid or out-of-bounds region raises an error.
 - `App`: Launch an application by Start Menu name or strictly by executable path with separated argv and optional cwd; resize, move, and switch between windows.
 - `PowerShell`: To execute PowerShell commands.

@@ -6,9 +6,6 @@
         "*"
       ],
       "gui": {
-        "title": "AI がこのコンピューターを操作しています",
-        "mouse_hint": "マウスを大きく動かす",
-        "hint": "または {shortcut} を押して操作を引き継ぎます",
         "consent_title": "AI がこのコンピューターの制御を開始しようとしています",
         "consent_note": "応答せずにコンピューターを使い続けた場合、制御はあなたのままです。",
         "consent_countdown": "{seconds} 秒後に開始",
