@@ -85,6 +85,7 @@ async def test_registration_and_mode_coverage():
 @pytest.mark.parametrize("policy", ["relaxed", "balanced", "strict"])
 async def test_live_mcp_gate_decisions(policy, state):
     owner = ControlCoordinator()
+    owner.consent_countdown_seconds = 10  # Prompt mode: user state blocks gated calls.
     owner.policy = policy
     owner._state = state
     owner._last_user = time.monotonic()

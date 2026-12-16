@@ -35,6 +35,7 @@ def drain(owner):
 @pytest.mark.parametrize("old_vk,new_vk", [(0xF4, 0xF3), (0xF3, 0xF4)])
 def test_mode_toggle_returns_to_ready_after_idle(case, old_vk, new_vk):
     owner, clock, _ = case
+    owner.consent_countdown_seconds = 10  # Prompt mode keeps the idle cooldown.
     send_key(owner, old_vk, 0x101, flags=0x80)
     send_key(owner, new_vk, 0x100)
     drain(owner)

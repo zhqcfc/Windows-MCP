@@ -26,6 +26,7 @@ def test_configured_idle_boundary(monkeypatch, state, timeout):
     now = [100.0]
     monkeypatch.setattr(control.time, "monotonic", lambda: now[0])
     owner = control.ControlCoordinator()
+    owner.consent_countdown_seconds = 10  # Prompt mode keeps the idle cooldown.
     owner.idle_timeout_seconds = timeout
     owner._state = state
     owner._last_user = owner._last_physical_event = 100.0
@@ -172,6 +173,7 @@ async def test_disabled_mcp_executes_serially_without_lease(monkeypatch):
 @pytest.mark.parametrize("state", ["user", "unavailable"])
 async def test_enabled_faults_never_bypass_gate(state):
     owner = control.ControlCoordinator()
+    owner.consent_countdown_seconds = 10  # Prompt mode: user state blocks gated calls.
     owner._state = state
     owner._last_user = control.time.monotonic()
     mcp = FastMCP("enabled-test")
