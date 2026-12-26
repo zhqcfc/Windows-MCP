@@ -22,7 +22,7 @@
           "description": "在指定坐标 [x, y] 处或通过传入 UI 元素的 label/id 执行鼠标点击。支持的鼠标按键类型：'left' 用于选择/激活，'right' 用于打开上下文菜单，'middle'。clicks 支持：0=仅悬停（不点击），1=单击（选择/聚焦），2=双击（打开/激活）。请提供 loc 或 label 之一。"
         },
         "Clipboard": {
-          "description": "剪贴板复制/粘贴操作。关键词：copy, paste, cut, clipboard, text transfer, 复制, 粘贴, 剪切, 剪贴板, 文本传输。使用 mode=\"get\" 读取当前剪贴板内容，使用 mode=\"set\" 设置剪贴板文本。这是真实的 Windows 剪贴板；set 会覆盖共享的内容。避免仅为在工具之间传递数据而使用它；已知会干扰用户时，请先与用户协调。"
+          "description": "剪贴板复制/粘贴操作。关键词：copy, paste, cut, clipboard, text transfer, 复制, 粘贴, 剪切, 剪贴板, 文本传输。使用 mode=\"get\" 读取当前剪贴板内容（没有文本时返回已复制文件的路径），使用 mode=\"set\" 设置剪贴板文本。这是真实的 Windows 剪贴板；set 会覆盖共享的内容。避免仅为在工具之间传递数据而使用它；已知会干扰用户时，请先与用户协调。"
         },
         "ControlStatus": {
           "description": "获取桌面控制权的持有者（state）、enabled、policy、idle_timeout_seconds 和 wait_seconds。state=\"disabled\"（enabled=false）表示控制权协调机制已关闭，而不是禁止 AI 操作：当前列出的所有工具（启用时包括 Click、Type 和 Shortcut）照常可用，只是没有控制权门控、同意提示和用户接管检测，也没有需要获取或释放的控制权。AI 控制没有时间限制：AI 一旦获得桌面，就会一直保持，直到用户接管或通过 release=true 将其交还，因此请在桌面操作完成时或在等待用户之前释放控制权。idle_timeout_seconds 是另一项设置：用户收回桌面后，只有在用户空闲达到该秒数之后，AI 才能再次获取桌面；wait_seconds 是剩余时间。这些设置在服务器启动时读取，无法在运行时更改：请在 ~/.windows-mcp/config.toml 的 [control] 表中设置（enabled、policy、idle_timeout_seconds），或使用 serve 选项 --control/--no-control、--control-policy 和 --control-idle-timeout，或使用 WINDOWS_MCP_CONTROL、WINDOWS_MCP_CONTROL_POLICY 和 WINDOWS_MCP_CONTROL_IDLE_TIMEOUT，然后重启服务器。"
@@ -31,7 +31,7 @@
           "description": "读取活动显示器的布局和 DPI 元数据。报告显示器索引、设备名称、显示器/工作区边界、分辨率、方向、主显示器标记、有效 DPI 和缩放比例。"
         },
         "FileSystem": {
-          "description": "管理文件系统操作，共八种模式：'read'（读取文本文件内容，可选从以 1 起算的行偏移开始，最多读取 limit 行）、'write'（创建或覆盖文件，设置 append=True 可追加）、'copy'（将文件或目录复制到目标位置）、'move'（移动或重命名文件/目录）、'delete'（删除文件或目录，非空目录需设置 recursive=True）、'list'（列出目录内容，可选按 pattern 筛选，设置 show_hidden=True 可包含隐藏项）、'search'（查找与 glob 模式匹配的文件）、'info'（获取文件/目录元数据，如大小、日期、类型）。相对路径从用户的“桌面”文件夹解析。请使用绝对路径访问其他位置。"
+          "description": "管理文件系统操作，共九种模式：'read'（读取文本文件内容，可选从以 1 起算的行偏移开始，最多读取 limit 行）、'write'（创建或覆盖文件，设置 append=True 可追加）、'copy'（将文件或目录复制到目标位置）、'move'（移动或重命名文件/目录）、'delete'（删除文件或目录，非空目录需设置 recursive=True）、'list'（列出目录内容，可选按 pattern 筛选，设置 show_hidden=True 可包含隐藏项）、'search'（查找与 glob 模式匹配的文件）、'info'（获取文件/目录元数据，如大小、日期、类型）。相对路径从用户的“桌面”文件夹解析。请使用绝对路径访问其他位置。 'recycle' 模式将一个路径或一组路径移入 Windows 回收站。对于非空文件夹，请设置 recursive=True。"
         },
         "Move": {
           "description": "将鼠标指针移动到坐标 [x, y] 处或传入的 UI 元素 label/id 处。设置 drag=True 可从当前鼠标位置拖放到目标坐标；或提供 from_loc=[x, y]，使拖动具有明确的起点，并在一次工具调用中以原子方式完成。可选的 duration 控制有限度的中间移动过程。默认（drag=False）为简单的指针移动（悬停）。拖动使用合成的鼠标输入，而 XAML shell 的界面元素（例如开始菜单中的磁贴和任务栏上的固定按钮）会忽略这类输入：此时即使调用成功，拖动也不会产生任何效果，因此请改用它们的上下文菜单命令（例如“移到最前”/Move to front），并用 Screenshot 检查结果。请提供 loc 或 label 之一。"
@@ -81,7 +81,7 @@
           "description": "暂停执行一段非负的时长，以秒为单位，支持小数秒。适用于等待以下情况：应用程序启动/加载、UI 动画完成、页面内容渲染、对话框出现，或在快速连续的操作之间。有助于确保 UI 在下一次交互之前已准备就绪。"
         },
         "WaitFor": {
-          "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、element_exists、element_enabled、focused_element。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
+          "description": "等待直到满足某个 UI 条件，在工具内部轮询 Windows 辅助功能树，以避免重复调用 Snapshot。条件：text_exists、active_window、window_exists、window_closed、element_exists、element_enabled、focused_element。window_exists 和 window_closed 匹配任何可见顶层窗口的标题（包括对话框和消息框），因此 window_closed 可确认点击 OK 后对话框已关闭。根据条件提供 text 和/或 window_name。对于浏览器 DOM 文本，请设置 use_dom=True。"
         }
       }
     },
@@ -107,7 +107,7 @@
           "description": "在指定座標 [x, y] 或透過傳入 UI 元素的 label/id 執行滑鼠點按。支援的按鈕類型：'left' 用於選取/啟用，'right' 用於開啟操作功能表，'middle'。clicks 支援：0=僅暫留（不點按），1=按一下（選取/取得焦點），2=按兩下（開啟/啟用）。請提供 loc 或 label 其中之一。"
         },
         "Clipboard": {
-          "description": "剪貼簿複製/貼上作業。關鍵字：copy, paste, cut, clipboard, text transfer, 複製, 貼上, 剪下, 剪貼簿, 文字傳輸。使用 mode=\"get\" 讀取目前的剪貼簿內容，使用 mode=\"set\" 設定剪貼簿文字。這是真實的 Windows 剪貼簿；set 會覆寫共用的內容。避免只為了在工具之間傳遞資料而使用它；已知會干擾使用者時，請先與使用者協調。"
+          "description": "剪貼簿複製/貼上作業。關鍵字：copy, paste, cut, clipboard, text transfer, 複製, 貼上, 剪下, 剪貼簿, 文字傳輸。使用 mode=\"get\" 讀取目前的剪貼簿內容（沒有文字時傳回已複製檔案的路徑），使用 mode=\"set\" 設定剪貼簿文字。這是真實的 Windows 剪貼簿；set 會覆寫共用的內容。避免只為了在工具之間傳遞資料而使用它；已知會干擾使用者時，請先與使用者協調。"
         },
         "ControlStatus": {
           "description": "取得桌面控制權的擁有者（state）、enabled、policy、idle_timeout_seconds 和 wait_seconds。state=\"disabled\"（enabled=false）表示控制權協調機制已關閉，而不是禁止 AI 操作：目前列出的所有工具（啟用時包括 Click、Type 和 Shortcut）照常可用，只是沒有擁有權閘控、同意提示和使用者接管偵測，也沒有需要取得或釋放的控制權。AI 控制權沒有時間限制：AI 一旦取得桌面，就會一直保有，直到使用者接手或以 release=true 交還，因此請在桌面工作完成時或等待使用者之前釋放控制權。idle_timeout_seconds 是另一項設定：使用者收回桌面後，必須等使用者閒置達該秒數，AI 才能再次取得桌面；wait_seconds 是剩餘時間。這些設定會在伺服器啟動時讀取，無法在執行階段變更：請在 ~/.windows-mcp/config.toml 的 [control] 表格中設定（enabled、policy、idle_timeout_seconds），或使用 serve 選項 --control/--no-control、--control-policy 和 --control-idle-timeout，或使用 WINDOWS_MCP_CONTROL、WINDOWS_MCP_CONTROL_POLICY 和 WINDOWS_MCP_CONTROL_IDLE_TIMEOUT，然後重新啟動伺服器。"
@@ -116,7 +116,7 @@
           "description": "讀取使用中顯示器的版面配置和 DPI 中繼資料。回報顯示器索引、裝置名稱、監視器/工作區域邊界、解析度、方向、主要顯示器旗標、有效 DPI 和縮放比例。"
         },
         "FileSystem": {
-          "description": "管理檔案系統作業，共有八種模式：'read'（讀取文字檔內容，可選擇從以 1 起算的行位移開始，最多讀取 limit 行）、'write'（建立或覆寫檔案，設定 append=True 可附加）、'copy'（將檔案或目錄複製到目的地）、'move'（移動或重新命名檔案/目錄）、'delete'（刪除檔案或目錄，非空目錄需設定 recursive=True）、'list'（列出目錄內容，可選擇以 pattern 篩選，設定 show_hidden=True 可包含隱藏項目）、'search'（尋找符合 glob 模式的檔案）、'info'（取得檔案/目錄的中繼資料，例如大小、日期、類型）。相對路徑會從使用者的「桌面」資料夾解析。請使用絕對路徑存取其他位置。"
+          "description": "管理檔案系統作業，共有九種模式：'read'（讀取文字檔內容，可選擇從以 1 起算的行位移開始，最多讀取 limit 行）、'write'（建立或覆寫檔案，設定 append=True 可附加）、'copy'（將檔案或目錄複製到目的地）、'move'（移動或重新命名檔案/目錄）、'delete'（刪除檔案或目錄，非空目錄需設定 recursive=True）、'list'（列出目錄內容，可選擇以 pattern 篩選，設定 show_hidden=True 可包含隱藏項目）、'search'（尋找符合 glob 模式的檔案）、'info'（取得檔案/目錄的中繼資料，例如大小、日期、類型）。相對路徑會從使用者的「桌面」資料夾解析。請使用絕對路徑存取其他位置。 'recycle' 模式會將一個路徑或一組路徑移至 Windows 資源回收筒。若資料夾非空，請設定 recursive=True。"
         },
         "Move": {
           "description": "將滑鼠游標移到座標 [x, y] 或傳入的 UI 元素 label/id 處。設定 drag=True 可從目前的滑鼠位置拖放到目標座標；或提供 from_loc=[x, y]，讓拖曳有明確的起點，並在單一工具呼叫中以不可分割的方式完成。選用的 duration 控制有限度的中間移動過程。預設（drag=False）為單純的游標移動（暫留）。拖曳使用合成的滑鼠輸入，而 XAML shell 介面（例如開始功能表中的磚和工作列上的釘選按鈕）會忽略這類輸入：此時即使呼叫成功，拖曳也不會有任何作用，因此請改用它們的操作功能表命令（例如「移至最上層」/Move to front），並以 Screenshot 檢查結果。請提供 loc 或 label 其中之一。"
@@ -166,7 +166,7 @@
           "description": "暫停執行一段非負的時長，以秒為單位，支援小數秒。適用於等待以下情況：應用程式啟動/載入、UI 動畫完成、頁面內容轉譯、對話方塊出現，或在快速連續的動作之間。有助於確保 UI 在下一次互動前已準備就緒。"
         },
         "WaitFor": {
-          "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、element_exists、element_enabled、focused_element。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
+          "description": "等待直到符合某個 UI 條件，在工具內部輪詢 Windows 協助工具樹狀結構，以避免重複呼叫 Snapshot。條件：text_exists、active_window、window_exists、window_closed、element_exists、element_enabled、focused_element。window_exists 和 window_closed 比對任何可見最上層視窗的標題（包括對話方塊和訊息方塊），因此 window_closed 可確認按下 OK 後對話方塊已關閉。視條件提供 text 和/或 window_name。若要取得瀏覽器 DOM 文字，請設定 use_dom=True。"
         }
       }
     }
