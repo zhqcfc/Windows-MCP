@@ -90,4 +90,4 @@ def sample_desktop_state(sample_window):
 def pytest_runtest_logreport(report):
     if report.failed:
         text = str(report.longrepr)[:1500].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
-        os.write(1, f"::error title={report.nodeid}::{text}\n".encode())
+        os.write(1, f"::error title=FAIL::{report.nodeid} {text}\n".encode())
