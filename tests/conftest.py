@@ -85,3 +85,9 @@ def sample_desktop_state(sample_window):
         active_window=sample_window,
         windows=[sample_window],
     )
+
+
+def pytest_runtest_logreport(report):
+    if report.failed:
+        text = str(report.longrepr)[:1500].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+        print(f"::error title={report.nodeid}::{text}", flush=True)
