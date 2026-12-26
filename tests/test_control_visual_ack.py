@@ -174,6 +174,7 @@ def test_capture_restore_distinguishes_grace_motion_from_takeover(owner, clock):
 
 @pytest.mark.asyncio
 async def test_gate_runs_consecutive_calls_after_motion_during_allow_ack(owner, clock):
+    owner.consent_countdown_seconds = 10  # Prompt mode; default is direct control.
     asked, effects = [], []
 
     def acknowledge(status):
