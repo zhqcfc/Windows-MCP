@@ -87,7 +87,23 @@ def sample_desktop_state(sample_window):
     )
 
 
-def pytest_runtest_logreport(report):
-    if report.failed:
-        text = str(report.longrepr)[:1500].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
-        os.write(1, f"::error title=FAIL::{report.nodeid} {text}\n".encode())
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    # Temporary CI diagnostic: surface failing node ids as annotations.
+    reports = terminalreporter.stats.get("failed", []) + terminalreporter.stats.get("error", [])
+    if not reports:
+        return
+    lines = []
+    for report in reports:
+        detail = str(report.longrepr)[-900:]
+        msg = f"{report.nodeid} :: {detail}"
+        msg = msg.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
+        lines.append(f"::error file=tests/conftest.py,line=1,title=FAIL::{msg}")
+    capman = config.pluginmanager.getplugin("capturemanager")
+    if capman is not None:
+        capman.suspend_global_capture()
+    try:
+        for line in lines:
+            print(line, flush=True)
+    finally:
+        if capman is not None:
+            capman.resume_global_capture()
