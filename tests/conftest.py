@@ -87,23 +87,23 @@ def sample_desktop_state(sample_window):
     )
 
 
+
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
-    # Temporary CI diagnostic: surface failing node ids as annotations.
+    # Temporary CI diagnostic: surface all failing node ids in one annotation.
     reports = terminalreporter.stats.get("failed", []) + terminalreporter.stats.get("error", [])
     if not reports:
         return
-    lines = []
+    parts = []
     for report in reports:
-        detail = str(report.longrepr)[-900:]
-        msg = f"{report.nodeid} :: {detail}"
-        msg = msg.replace("%", "%25").replace("\r", "").replace("\n", "%0A")
-        lines.append(f"::error file=tests/conftest.py,line=1,title=FAIL::{msg}")
+        tail = str(report.longrepr).strip().splitlines()[-3:]
+        parts.append(report.nodeid + " | " + " / ".join(tail))
+    msg = f"{len(reports)} failures: " + " ;; ".join(parts)
+    msg = msg[:12000].replace("%", "%25").replace("\r", "").replace("\n", "%0A")
     capman = config.pluginmanager.getplugin("capturemanager")
     if capman is not None:
         capman.suspend_global_capture()
     try:
-        for line in lines:
-            print(line, flush=True)
+        print(f"::error file=tests/conftest.py,line=1,title=FAILURES::{msg}", flush=True)
     finally:
         if capman is not None:
             capman.resume_global_capture()

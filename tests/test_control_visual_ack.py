@@ -25,6 +25,8 @@ def clock(monkeypatch):
 @pytest.fixture
 def owner(clock):
     controller = control.ControlCoordinator()
+    # These cases exercise the consent prompt; direct control is the default.
+    controller.consent_countdown_seconds = 10
     controller.set_health_probe(lambda: True)
     with controller._lock:
         controller._set_locked("ready")
