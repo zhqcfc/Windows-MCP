@@ -97,6 +97,13 @@ logger.setLevel(logging.INFO)
 
 import windows_mcp.uia as uia  # noqa: E402
 
+# Settle after an injected action before the tool returns. The uia helpers
+# default to OPERATION_WAIT_TIME (0.5 s), which made every Click/Scroll/Type
+# call pay half a second of pure sleep on the single UIA worker, delaying the
+# next queued tool as well. 50 ms is enough for the target app to take the
+# input; callers that need the UI to finish changing use WaitFor/Snapshot.
+_ACTION_SETTLE_SECONDS = 0.05
+
 # Key name aliases for shortcut keys that differ from UIA SpecialKeyNames
 _KEY_ALIASES = {
     "backspace": "Back",
@@ -663,7 +670,7 @@ class Desktop:
 
             if as_bytes:
                 buffered = io.BytesIO()
-                screenshot.save(buffered, format="PNG", optimize=True, compress_level=6)
+                screenshot.save(buffered, format="PNG", compress_level=1)
                 screenshot = buffered.getvalue()
                 buffered.close()
         else:
@@ -1326,24 +1333,28 @@ class Desktop:
         match button:
             case "left":
                 if clicks >= 2:
-                    dbl_wait = uia.GetDoubleClickTime() / 2000.0
+                    # Between clicks: at most half the double-click window
+                    # (so the pair still counts) and at most 80 ms.
+                    dbl_wait = min(uia.GetDoubleClickTime() / 2000.0, 0.08)
                     for i in range(clicks):
                         owner.checkpoint_current()
-                        uia.Click(x, y, waitTime=dbl_wait if i < clicks - 1 else 0.5)
+                        uia.Click(
+                            x, y, waitTime=dbl_wait if i < clicks - 1 else _ACTION_SETTLE_SECONDS
+                        )
                         owner.record_step_current()
                 else:
                     owner.checkpoint_current()
-                    uia.Click(x, y)
+                    uia.Click(x, y, waitTime=_ACTION_SETTLE_SECONDS)
                     owner.record_step_current()
             case "right":
                 for _ in range(clicks):
                     owner.checkpoint_current()
-                    uia.RightClick(x, y)
+                    uia.RightClick(x, y, waitTime=_ACTION_SETTLE_SECONDS)
                     owner.record_step_current()
             case "middle":
                 for _ in range(clicks):
                     owner.checkpoint_current()
-                    uia.MiddleClick(x, y)
+                    uia.MiddleClick(x, y, waitTime=_ACTION_SETTLE_SECONDS)
                     owner.record_step_current()
         return blocked
 
@@ -1385,7 +1396,7 @@ class Desktop:
         self._validate_screen_point(x, y)
         # The modal's focused field would take the keys, so refuse before any input.
         self._refuse_if_blocked(x, y)
-        uia.Click(x, y)
+        uia.Click(x, y, waitTime=_ACTION_SETTLE_SECONDS)
         owner.record_step_current()
         if caret_position in ("start", "end"):
             key = "{Home}" if caret_position == "start" else "{End}"
@@ -1402,8 +1413,9 @@ class Desktop:
         notes: list[str] = []
         target = None
         if clear:
-            sleep(0.5)
-            target = self._focused_control()
+            # Poll for focus to land on the clicked field instead of a fixed
+            # half-second sleep; falls back to whatever holds focus.
+            target = self._focused_element_at(x, y) or self._focused_control()
             notes.append(self._clear_field(target))
         # Per-key SendKeys for short text (so escape sequences keep working);
         # clipboard paste for long text (so the scan-code queue can't race).
@@ -1475,7 +1487,7 @@ class Desktop:
                 return None
             if perf_counter() >= deadline:
                 return None
-            sleep(0.05)
+            sleep(0.01)
 
     @staticmethod
     def _describe(control) -> str:
@@ -1682,7 +1694,7 @@ class Desktop:
             partial = clear and value != text and text.startswith(value)
             if (landed and not partial) or perf_counter() >= deadline:
                 break
-            sleep(0.05)
+            sleep(0.02)
             later = self._read_value(control)
             if later is None:
                 break
@@ -1751,7 +1763,7 @@ class Desktop:
             value = self._read_value(control)
             if late or done(value):
                 return value
-            sleep(0.05)
+            sleep(0.02)
 
     def _paste_text(
         self, text: str, control: "uia.Control | None" = None, clear: bool = False
@@ -1788,7 +1800,7 @@ class Desktop:
                 return None
             sleep(0.05)
         # Tiny pause so the OS clipboard write settles before Ctrl+V reads.
-        sleep(0.05)
+        sleep(0.02)
         try:
             owner.checkpoint_current()
             uia.SendKeys("{Ctrl}v", waitTime=0.05)
@@ -1863,7 +1875,11 @@ class Desktop:
         def _wheel_steps(wheel_fn) -> None:
             for i in range(wheel_times):
                 owner.checkpoint_current()
-                wheel_fn(1, waitTime=0.0 if i < wheel_times - 1 else uia.OPERATION_WAIT_TIME)
+                wheel_fn(
+                    1,
+                    interval=0.01,
+                    waitTime=0.0 if i < wheel_times - 1 else _ACTION_SETTLE_SECONDS,
+                )
                 owner.record_step_current()
 
         match type:
@@ -1924,8 +1940,6 @@ class Desktop:
             self._validate_screen_point(*normalized_from_loc)
         self._validate_screen_point(x, y)
         owner.checkpoint_current()
-        sleep(0.5)
-        owner.checkpoint_current()
         if normalized_from_loc is None:
             cx, cy = uia.GetCursorPos()
         else:
@@ -1940,11 +1954,11 @@ class Desktop:
             owner.record_step_current()
             # Keep both the legacy drag and duration-based drag interruptible.
             steps = (
-                max(1, min(80, max(abs(x - cx), abs(y - cy)) // 20))
+                max(1, min(60, max(abs(x - cx), abs(y - cy)) // 20))
                 if effective_duration is None
                 else max(1, min(200, math.ceil(effective_duration / 0.01)))
             )
-            interval = 0.01 if effective_duration is None else effective_duration / steps
+            interval = 0.005 if effective_duration is None else effective_duration / steps
             for step in range(1, steps + 1):
                 owner.checkpoint_current()
                 uia.SetCursorPos(
@@ -1963,12 +1977,12 @@ class Desktop:
         self._validate_screen_point(x, y)
         owner.checkpoint_current()
         cx, cy = uia.GetCursorPos()
-        steps = max(1, min(80, max(abs(x - cx), abs(y - cy)) // 20))
+        steps = max(1, min(40, max(abs(x - cx), abs(y - cy)) // 20))
         for step in range(1, steps + 1):
             owner.checkpoint_current()
             uia.SetCursorPos(cx + (x - cx) * step // steps, cy + (y - cy) * step // steps)
             owner.record_step_current()
-            sleep(0.003)
+            sleep(0.001)
 
     def shortcut(self, shortcut: str):
         vks = _shortcut_to_vks(shortcut)
@@ -1980,11 +1994,11 @@ class Desktop:
             for vk in vks[:-1]:
                 _send_shortcut_vk(vk, True)
                 held.append(vk)
-                sleep(0.02)
+                sleep(0.008)
             _send_shortcut_vk(vks[-1], True)
-            sleep(0.02)
+            sleep(0.008)
             _send_shortcut_vk(vks[-1], False)
-            sleep(0.02)
+            sleep(0.008)
         except Exception as error:
             failure = error
         finally:
@@ -1995,7 +2009,7 @@ class Desktop:
             for vk in reversed(held):
                 try:
                     _send_shortcut_vk(vk, False)
-                    sleep(0.02)
+                    sleep(0.008)
                 except Exception as error:
                     failure = failure or error
         if failure is not None:
@@ -2022,11 +2036,12 @@ class Desktop:
                     lambda: uia.ReleaseKey(uia.Keys.VK_CONTROL, waitTime=0.05),
                     lambda: owner.physical_key_down(uia.Keys.VK_CONTROL),
                 )
-            for x, y in points:
+            for index, (x, y) in enumerate(points):
                 owner.checkpoint_current()
-                uia.Click(x, y, waitTime=0.2)
+                uia.Click(x, y, waitTime=_ACTION_SETTLE_SECONDS)
                 owner.record_step_current()
-                sleep(0.5)
+                if index < len(points) - 1:
+                    sleep(_ACTION_SETTLE_SECONDS)
         finally:
             if press_ctrl:
                 owner.input_ledger.release("key:ctrl")

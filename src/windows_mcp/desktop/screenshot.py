@@ -37,7 +37,11 @@ def _dxcam():
 
 
 #: How long a DXGI capture waits for a frame newer than the last one it saw.
-_NEW_FRAME_WAIT_SECONDS = 0.25
+# After DwmFlush the next composed frame reaches the duplication output
+# within a vsync or two; 60 ms covers several frames at 60 Hz. The old
+# 250 ms was paid in full on every capture of a static screen (no new
+# frame ever arrives, then the last frame is reused).
+_NEW_FRAME_WAIT_SECONDS = 0.06
 
 
 def _dwm_flush() -> None:
@@ -250,9 +254,10 @@ class _DxcamBackend(_ScreenshotBackend):
     def _resolve_region(
         cls,
         capture_rect: uia.Rect,
+        outputs: list[DxcamOutput] | None = None,
     ) -> tuple[int, int, tuple[int, int, int, int] | None] | None:
         """Return ``(device_idx, output_idx, region)`` when one DXGI output contains the rect."""
-        for output in cls._iter_outputs():
+        for output in cls._iter_outputs() if outputs is None else outputs:
             output_rect = output.rect
             if (
                 output_rect.left <= capture_rect.left
@@ -380,8 +385,9 @@ class _DxcamBackend(_ScreenshotBackend):
                 self._schedule_expiry()
 
     def _capture_locked(self, capture_rect: uia.Rect | None) -> Image.Image:
-        self._release_on_layout_change(self._iter_outputs())
-        resolved = self._resolve_region(capture_rect)
+        outputs = self._iter_outputs()
+        self._release_on_layout_change(outputs)
+        resolved = self._resolve_region(capture_rect, outputs)
         if resolved is None:
             raise ValueError(
                 "DXGI capture supports only regions fully contained within one display"
@@ -402,7 +408,7 @@ class _DxcamBackend(_ScreenshotBackend):
             full = camera.grab(copy=True, new_frame_only=True)
             if full is not None or time.monotonic() >= deadline:
                 break
-            time.sleep(0.01)
+            time.sleep(0.002)
         if full is None:
             # Nothing changed since the last frame this camera returned.
             full = self._last_frames.get(camera_key)

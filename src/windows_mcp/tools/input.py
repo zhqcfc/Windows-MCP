@@ -550,7 +550,7 @@ def register(
         text: str | None = None,
         window_name: str | None = None,
         timeout: float = 10.0,
-        interval: float = 0.25,
+        interval: float = 0.1,
         use_dom: bool | str = False,
         ctx: Context = None,
     ) -> str:

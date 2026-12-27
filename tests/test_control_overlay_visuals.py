@@ -40,22 +40,26 @@ def test_layer_opacity_updates_only_on_change_and_fails_closed(monkeypatch):
     layer.opacity = None
     calls = []
 
-    def push_bitmap(*args, **kwargs):
+    def set_window_opacity(*args, **kwargs):
         calls.append((args, kwargs))
 
-    monkeypatch.setattr(flash_overlay, "_push_bitmap", push_bitmap)
+    # Opacity changes must not re-upload the strip bitmap: the NULL-source
+    # UpdateLayeredWindow path changes only the blend alpha.
+    monkeypatch.setattr(flash_overlay, "_set_window_opacity", set_window_opacity)
+    monkeypatch.setattr(
+        flash_overlay,
+        "_push_bitmap",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("bitmap re-uploaded")),
+    )
     layer.set_opacity(200)
     layer.set_opacity(200)
     layer.set_opacity(140)
-    assert calls == [
-        ((123, 10, 20, 1, 1, layer.bgra), {"opacity": 200}),
-        ((123, 10, 20, 1, 1, layer.bgra), {"opacity": 140}),
-    ]
+    assert calls == [((123, 200), {}), ((123, 140), {})]
 
     def failed_upload(*args, **kwargs):
         raise OSError("upload failed")
 
-    monkeypatch.setattr(flash_overlay, "_push_bitmap", failed_upload)
+    monkeypatch.setattr(flash_overlay, "_set_window_opacity", failed_upload)
     with pytest.raises(OSError, match="upload failed"):
         layer.set_opacity(255)
     assert layer.opacity == 140
