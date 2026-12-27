@@ -14,8 +14,10 @@ from fastmcp import Context
 from windows_mcp.ocr.service import OcrError, format_result, recognize
 from windows_mcp.tools._snapshot_helpers import (
     _as_region,
+    _image_origin,
     capture_desktop_state,
     build_snapshot_response,
+    encode_screenshot_png,
 )
 from windows_mcp.desktop.screenshot_file import save_screenshot
 
@@ -68,19 +70,40 @@ def _capture_snapshot_ocr_image(
     else:
         screen = desktop.get_screen_box()
         origin = (int(screen.left), int(screen.top))
+    return image, origin, _ocr_source(desktop_state, region=region, display=display)
+
+
+def _ocr_source(desktop_state, *, region, display) -> str:
+    region_box = getattr(desktop_state, "screenshot_region", None)
     if region is not None:
         if region_box is not None:
-            source = (
+            return (
                 f"region [{int(region_box.left)}, {int(region_box.top)}, "
                 f"{int(region_box.right)}, {int(region_box.bottom)}]"
             )
-        else:
-            source = f"region {list(region)}"
-    elif display:
-        source = f"display {[int(index) for index in display]}"
-    else:
-        source = "the whole screen"
-    return image, origin, source
+        return f"region {list(region)}"
+    if display:
+        return f"display {[int(index) for index in display]}"
+    return "the whole screen"
+
+
+def _reusable_ocr_image(capture_result, *, annotated: bool):
+    """The snapshot's own image when OCR can read it as-is, else None.
+
+    Reuse needs a clean (unannotated, no grid) full-resolution image; a
+    downscaled or annotated one still needs the separate OCR capture. Reuse
+    skips a whole second capture: overlay hide/show acknowledgement, the
+    backend's new-frame wait, and the pixel read.
+    """
+    if annotated:
+        return None
+    image = capture_result.get("screenshot_image")
+    desktop_state = capture_result.get("desktop_state")
+    if image is None or desktop_state is None:
+        return None
+    if getattr(desktop_state, "screenshot_scale", None) != 1.0:
+        return None
+    return image, _image_origin(desktop_state)
 
 
 def _recognize_snapshot_ocr(
@@ -160,12 +183,14 @@ def register(mcp, *, get_desktop, get_analytics):
             if not ocr_enabled and (ocr_boxes_enabled or ocr_language):
                 return ["Error: ocr_boxes and ocr_language require ocr=True."]
             desktop = get_desktop()
+            annotation_enabled = _as_bool(use_annotation, "use_annotation")
+            grid_drawn = bool(width_reference_line and height_reference_line)
             capture_result = await run_uia_affine(
                 capture_desktop_state,
                 desktop,
                 use_vision=_as_bool(use_vision, "use_vision") or bool(save_path),
                 use_dom=_as_bool(use_dom, "use_dom"),
-                use_annotation=_as_bool(use_annotation, "use_annotation"),
+                use_annotation=annotation_enabled,
                 use_ui_tree=_as_bool(use_ui_tree, "use_ui_tree"),
                 width_reference_line=width_reference_line,
                 height_reference_line=height_reference_line,
@@ -173,6 +198,11 @@ def register(mcp, *, get_desktop, get_analytics):
                 region=region_selection,
                 tool_name="Snapshot tool",
                 max_tree_elements=tree_budget,
+                # PNG encoding runs in a worker thread below, in parallel
+                # with OCR, instead of serially on the single UIA worker
+                # where it also delays the next queued input tool.
+                encode_screenshot=False,
+                keep_screenshot_image=ocr_enabled,
             )
         except Exception as e:
             logger.warning(
@@ -185,25 +215,41 @@ def register(mcp, *, get_desktop, get_analytics):
             )
             return [f"Error capturing desktop state: {str(e)}. Please try again."]
 
-        saved_path = None
-        if save_path:
-            try:
-                saved_path = await asyncio.to_thread(
-                    save_screenshot, capture_result["screenshot_bytes"], save_path
-                )
-            except (OSError, ValueError) as e:
-                return [f"Error saving screenshot: {e}"]
+        # Encode (and save) off the UIA worker, overlapping the OCR capture
+        # and recognition below instead of adding to them serially.
+        screenshot_image = capture_result.get("screenshot_image")
 
+        def encode_and_save():
+            data = capture_result.get("screenshot_bytes")
+            if data is None and screenshot_image is not None:
+                data = encode_screenshot_png(screenshot_image)
+            saved = save_screenshot(data, save_path) if save_path else None
+            return data, saved
+
+        encode_task = asyncio.create_task(asyncio.to_thread(encode_and_save))
+        saved_path = None
         ocr_text = None
-        if ocr_enabled:
-            try:
-                image, origin, source = await run_uia_affine(
-                    _capture_snapshot_ocr_image,
-                    desktop,
-                    capture_result,
-                    region=region_selection,
-                    display=display_indices,
+        ocr_error: Exception | None = None
+        try:
+            if ocr_enabled:
+                reusable = _reusable_ocr_image(
+                    capture_result, annotated=annotation_enabled or grid_drawn
                 )
+                if reusable is not None:
+                    image, origin = reusable
+                    source = _ocr_source(
+                        capture_result["desktop_state"],
+                        region=region_selection,
+                        display=display_indices,
+                    )
+                else:
+                    image, origin, source = await run_uia_affine(
+                        _capture_snapshot_ocr_image,
+                        desktop,
+                        capture_result,
+                        region=region_selection,
+                        display=display_indices,
+                    )
                 ocr_text = await asyncio.to_thread(
                     _recognize_snapshot_ocr,
                     image,
@@ -212,11 +258,21 @@ def register(mcp, *, get_desktop, get_analytics):
                     ocr_language,
                     ocr_boxes_enabled,
                 )
-            except OcrError as e:
-                return [f"Error reading text with OCR: {e}"]
-            except Exception as e:
-                logger.warning("Snapshot OCR failed", exc_info=True)
-                return [f"Error reading text with OCR: {e}"]
+        except asyncio.CancelledError:
+            encode_task.cancel()
+            raise
+        except Exception as e:  # noqa: BLE001 - reported below, after the save settles
+            ocr_error = e
+        finally:
+            capture_result["screenshot_image"] = None
+        try:
+            capture_result["screenshot_bytes"], saved_path = await encode_task
+        except (OSError, ValueError) as e:
+            return [f"Error saving screenshot: {e}"]
+        if ocr_error is not None:
+            if not isinstance(ocr_error, OcrError):
+                logger.warning("Snapshot OCR failed", exc_info=ocr_error)
+            return [f"Error reading text with OCR: {ocr_error}"]
 
         response = await asyncio.to_thread(
             build_snapshot_response,

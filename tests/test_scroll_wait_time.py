@@ -1,9 +1,9 @@
-"""Scroll must only apply the trailing OPERATION_WAIT_TIME once, not per notch.
+"""Scroll applies one short trailing settle, not a wait per notch.
 
-uia.WheelUp / uia.WheelDown already sleep `interval` (0.05 s) after each notch
-and then sleep `waitTime` (default OPERATION_WAIT_TIME = 0.5 s) once at the end.
-Calling WheelUp(1) / WheelDown(1) inside a loop without waitTime=0.0 turned a
-single 0.5 s settle into a 0.5 s sleep on every notch (~11 s for 20 notches).
+uia.WheelUp / uia.WheelDown sleep `interval` after each notch and then
+`waitTime` once at the end. Desktop.scroll passes interval=0.01 and a final
+_ACTION_SETTLE_SECONDS (0.05 s) instead of the uia defaults (0.05 s per notch
+plus OPERATION_WAIT_TIME = 0.5 s), which made a 20-notch scroll sleep ~1.5 s.
 """
 
 from __future__ import annotations
@@ -84,14 +84,15 @@ def test_scroll_applies_trailing_wait_only_on_final_notch(
         0.0,
         0.0,
         0.0,
-        service.uia.OPERATION_WAIT_TIME,
+        service._ACTION_SETTLE_SECONDS,
     ]
+    assert [c[2]["interval"] for c in wheel_calls] == [0.01] * 4
     # 1 initial checkpoint before validation + 4 per-notch checkpoints
     assert owner.checkpoints == 5
     assert owner.steps == 4
 
 
-def test_scroll_single_notch_preserves_default_trailing_wait(
+def test_scroll_single_notch_uses_short_trailing_settle(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     owner = _StubOwner()
@@ -100,7 +101,11 @@ def test_scroll_single_notch_preserves_default_trailing_wait(
     desktop.scroll(type="vertical", direction="down", wheel_times=1)
 
     assert calls == [
-        ("WheelDown", (1,), {"waitTime": service.uia.OPERATION_WAIT_TIME})
+        (
+            "WheelDown",
+            (1,),
+            {"interval": 0.01, "waitTime": service._ACTION_SETTLE_SECONDS},
+        )
     ]
     assert owner.checkpoints == 2
     assert owner.steps == 1

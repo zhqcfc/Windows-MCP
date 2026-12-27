@@ -27,7 +27,12 @@ from windows_mcp import uia
 
 logger = logging.getLogger(__name__)
 
-_REFRESH_SECONDS = 0.05
+# Cursor-glow follow cadence while shown (~60 fps). Breath opacity is
+# applied at most every _OPACITY_SECONDS; it changes slowly by design.
+_REFRESH_SECONDS = 0.016
+_OPACITY_SECONDS = 0.05
+# Display geometry is re-read at most this often while shown.
+_RECTS_SECONDS = 0.5
 _ACK_TIMEOUT_SECONDS = 3.0
 _RIPPLE_SECONDS = 0.45
 _SW_HIDE = 0
@@ -99,14 +104,20 @@ class _Layer:
             raise
 
     def set_opacity(self, opacity: int) -> None:
-        """Modulate an existing bitmap without rebuilding its per-pixel glow."""
+        """Modulate an existing bitmap without re-uploading its pixels.
+
+        UpdateLayeredWindow with a NULL source keeps the uploaded per-pixel
+        bitmap and changes only the blend alpha (see
+        flash_overlay._set_window_opacity). Re-pushing the whole strip bitmap
+        every breath frame cost ~1.3 MB of memmove plus a DIB allocation per
+        strip per frame on a 1080p desktop, on the thread that also has to
+        acknowledge hide/show for screenshot capture.
+        SetLayeredWindowAttributes is still avoided: it can switch the window
+        away from its per-pixel bitmap.
+        """
         if self.opacity == opacity:
             return
-        # Use the bitmap API for every frame. SetLayeredWindowAttributes can
-        # report success here while replacing the visible per-pixel bitmap.
-        flash_overlay._push_bitmap(
-            self.hwnd, self.x, self.y, self.width, self.height, self.bgra, opacity=opacity
-        )
+        flash_overlay._set_window_opacity(self.hwnd, opacity)
         self.opacity = opacity
 
     def show(self) -> None:
@@ -399,11 +410,14 @@ class _Indicator:
         ripple_point = (0, 0)
         ripple_start: float | None = None
         ripple_shown = False
+        ripple_frame = -1
         rects: tuple[tuple[int, int, int, int], ...] = ()
         mode: tuple[bool, bool] | None = None
         visible = False
         was_shown = False
         breath_started = 0.0
+        opacity_at = 0.0
+        rects_at = 0.0
         try:
             wake = _kernel32.CreateEventW(None, False, False, None)
             if not wake:
@@ -424,9 +438,16 @@ class _Indicator:
                     cursor_hidden = pending or not active
                     ripple, self.ripple = self.ripple, None
                 if shown:
+                    now = time.monotonic()
                     if not was_shown:
-                        breath_started = time.monotonic()
-                    current_rects = _monitor_rects()
+                        breath_started = now
+                    # The loop now runs at cursor-follow cadence; display
+                    # geometry only needs re-reading a few times a second.
+                    if ring is None or not was_shown or now - rects_at >= _RECTS_SECONDS:
+                        current_rects = _monitor_rects()
+                        rects_at = now
+                    else:
+                        current_rects = rects
                     if ring is None or current_rects != rects or mode != (cursor_hidden, active):
                         for layer in reversed(layers):
                             layer.close()
@@ -444,12 +465,18 @@ class _Indicator:
                             ring.hide()
                             visible = False
                     else:
-                        opacity = _breath_opacity(time.monotonic() - breath_started)
-                        for layer in layers:
-                            if layer.breathes:
-                                layer.set_opacity(opacity)
-                        if not cursor_hidden:
-                            ring.set_opacity(opacity)
+                        # Breath opacity moves slowly; apply it at most every
+                        # _OPACITY_SECONDS (and always before a show, so a
+                        # fresh layer never appears at the wrong alpha). The
+                        # cursor ring below still moves every frame.
+                        if not visible or now - opacity_at >= _OPACITY_SECONDS:
+                            opacity = _breath_opacity(now - breath_started)
+                            for layer in layers:
+                                if layer.breathes:
+                                    layer.set_opacity(opacity)
+                            if not cursor_hidden:
+                                ring.set_opacity(opacity)
+                            opacity_at = now
                         if not visible:
                             for layer in layers:
                                 layer.show()
@@ -470,6 +497,7 @@ class _Indicator:
                     visible = False
                 if ripple is not None:
                     ripple_point, ripple_start = ripple, time.monotonic()
+                    ripple_frame = -1
                 frame = -1
                 if ripple_start is not None and visible and not cursor_hidden:
                     elapsed = time.monotonic() - ripple_start
@@ -480,16 +508,21 @@ class _Indicator:
                         ripple_layer = _Layer(
                             0, 0, _RIPPLE_SIZE, _RIPPLE_SIZE, ripple_frames[0], "ripple"
                         )
-                    ripple_layer.draw(
-                        ripple_frames[frame],
-                        ripple_point[0] - _RIPPLE_SIZE // 2,
-                        ripple_point[1] - _RIPPLE_SIZE // 2,
-                    )
+                    # The loop runs faster than the ripple's frame rate;
+                    # only upload a frame when it actually changes.
+                    if frame != ripple_frame:
+                        ripple_layer.draw(
+                            ripple_frames[frame],
+                            ripple_point[0] - _RIPPLE_SIZE // 2,
+                            ripple_point[1] - _RIPPLE_SIZE // 2,
+                        )
+                        ripple_frame = frame
                     if not ripple_shown:
                         ripple_layer.show()
                         ripple_shown = True
                 else:
                     ripple_start = None
+                    ripple_frame = -1
                     if ripple_shown:
                         ripple_layer.hide()
                         ripple_shown = False

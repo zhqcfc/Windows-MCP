@@ -342,7 +342,7 @@ def Click(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME) -> None:
     """
     SetCursorPos(x, y)
     AbsoluteMouseEvent(MouseEventFlag.LeftDown, x, y)
-    time.sleep(0.05)
+    time.sleep(0.02)
     AbsoluteMouseEvent(MouseEventFlag.LeftUp, x, y)
     time.sleep(waitTime)
 
@@ -356,7 +356,7 @@ def MiddleClick(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME) -> None:
     """
     SetCursorPos(x, y)
     AbsoluteMouseEvent(MouseEventFlag.MiddleDown, x, y)
-    time.sleep(0.05)
+    time.sleep(0.02)
     AbsoluteMouseEvent(MouseEventFlag.MiddleUp, x, y)
     time.sleep(waitTime)
 
@@ -370,7 +370,7 @@ def RightClick(x: int, y: int, waitTime: float = OPERATION_WAIT_TIME) -> None:
     """
     SetCursorPos(x, y)
     AbsoluteMouseEvent(MouseEventFlag.RightDown, x, y)
-    time.sleep(0.05)
+    time.sleep(0.02)
     AbsoluteMouseEvent(MouseEventFlag.RightUp, x, y)
     time.sleep(waitTime)
 
@@ -581,7 +581,7 @@ def MiddleDragDrop(
 
 
 def WheelDown(
-    wheelTimes: int = 1, interval: float = 0.05, waitTime: float = OPERATION_WAIT_TIME
+    wheelTimes: int = 1, interval: float = 0.01, waitTime: float = OPERATION_WAIT_TIME
 ) -> None:
     """
     Simulate mouse wheel down.
@@ -596,7 +596,7 @@ def WheelDown(
 
 
 def WheelUp(
-    wheelTimes: int = 1, interval: float = 0.05, waitTime: float = OPERATION_WAIT_TIME
+    wheelTimes: int = 1, interval: float = 0.01, waitTime: float = OPERATION_WAIT_TIME
 ) -> None:
     """
     Simulate mouse wheel up.

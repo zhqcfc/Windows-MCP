@@ -308,7 +308,7 @@ def test_takeover_between_checkpoint_and_press_injects_no_down(monkeypatch, acti
     def checkpoint():
         nonlocal calls
         calls += 1
-        if calls == (2 if action == "drag" else 1):
+        if calls == 1:
             owner.input_ledger.block_new()
 
     owner.checkpoint_current.side_effect = checkpoint

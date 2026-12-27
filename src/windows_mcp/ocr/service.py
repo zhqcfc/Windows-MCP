@@ -163,8 +163,10 @@ async def _recognize_async(image: Image.Image, language: str) -> OcrResult:
         )
         logger.debug("OCR image scaled by %.3f to fit %d px", scale, max_dimension)
 
+    # BMP, not PNG: the bytes only travel to BitmapDecoder in memory, and a
+    # full-resolution PNG encode costs far longer than the OCR handoff saves.
     buffer = io.BytesIO()
-    image.convert("RGB").save(buffer, format="PNG")
+    image.convert("RGB").save(buffer, format="BMP")
 
     stream = InMemoryRandomAccessStream()
     writer = DataWriter(stream)
