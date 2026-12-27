@@ -168,8 +168,8 @@ def test_an_app_that_answers_late_still_gets_the_text(
 def test_type_does_not_wait_for_an_app_that_keeps_up(app: App) -> None:
     assert Desktop.__new__(Desktop).type((1, 2), TEXT) == f"Field reads back '{TEXT}'."
 
-    # Before and after Ctrl+V, as always.
-    assert app.now == pytest.approx(0.05 + 0.05)
+    # Clipboard settle before Ctrl+V, then the SendKeys wait after it.
+    assert app.now == pytest.approx(0.02 + 0.05)
     assert app.clipboard == OLD
 
 
