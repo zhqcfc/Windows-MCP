@@ -59,7 +59,7 @@ def backend(monkeypatch: pytest.MonkeyPatch) -> _DxcamBackend:
     instance = _DxcamBackend()
     monkeypatch.setattr(screenshot, "_dwm_flush", MagicMock())
     monkeypatch.setattr(screenshot.time, "sleep", lambda seconds: None)
-    monkeypatch.setattr(instance, "_resolve_region", lambda rect: (0, 0, (20, 10, 50, 30)))
+    monkeypatch.setattr(instance, "_resolve_region", lambda rect, outputs=None: (0, 0, (20, 10, 50, 30)))
     monkeypatch.setattr(
         instance,
         "_iter_outputs",
@@ -124,7 +124,7 @@ def test_no_frame_at_all_raises_so_the_next_backend_runs(
 def test_full_output_capture_returns_the_whole_frame(
     backend: _DxcamBackend, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(backend, "_resolve_region", lambda rect: (0, 0, None))
+    monkeypatch.setattr(backend, "_resolve_region", lambda rect, outputs=None: (0, 0, None))
     _use(backend, FakeCamera([_frame(200)]))
 
     image = backend.capture(object())
@@ -291,7 +291,7 @@ def test_cameras_are_released_once_when_the_display_set_changes(
     outputs = [left, right]
     backend._iter_outputs = lambda: list(outputs)
     target = {"key": (0, 0)}
-    monkeypatch.setattr(backend, "_resolve_region", lambda rect: (*target["key"], (20, 10, 50, 30)))
+    monkeypatch.setattr(backend, "_resolve_region", lambda rect, outputs=None: (*target["key"], (20, 10, 50, 30)))
     first, second = FakeCamera([_frame(200)]), FakeCamera([_frame(150)])
     backend._camera_cache[(0, 0)] = first
     backend._camera_cache[(0, 1)] = second

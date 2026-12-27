@@ -95,7 +95,7 @@ def test_click_marks_the_point_but_hover_does_not(monkeypatch, clicks, ripples):
     marked = []
     desktop = Desktop.__new__(Desktop)
     monkeypatch.setattr(service.uia, "GetVirtualScreenRect", lambda: (0, 0, 1920, 1080))
-    monkeypatch.setattr(service.uia, "Click", lambda x, y: None)
+    monkeypatch.setattr(service.uia, "Click", lambda x, y, **kwargs: None)
     monkeypatch.setattr(service.uia, "SetCursorPos", lambda x, y: None)
     monkeypatch.setattr(control_overlay, "ripple", lambda x, y: marked.append((x, y)))
     desktop.click(loc=[30, 40], clicks=clicks)

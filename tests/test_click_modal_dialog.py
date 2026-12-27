@@ -119,7 +119,7 @@ def test_a_click_on_a_disabled_window_without_a_popup_still_warns(
 
     assert "modal dialog" in warning
     assert "''" not in warning
-    click.assert_called_once_with(100, 200)
+    click.assert_called_once_with(100, 200, waitTime=0.05)
 
 
 def test_an_untitled_popup_still_blocks_the_click(
@@ -146,7 +146,7 @@ def test_a_disabled_window_without_a_distinct_popup_still_warns(
 
     assert "modal dialog" in warning
     assert "''" not in warning
-    click.assert_called_once_with(100, 200)
+    click.assert_called_once_with(100, 200, waitTime=0.05)
 
 
 def test_a_click_that_opens_its_own_dialog_is_not_refused(
@@ -161,7 +161,7 @@ def test_a_click_that_opens_its_own_dialog_is_not_refused(
     monkeypatch.setattr(service.uia, "Click", click)
 
     assert desktop.click(loc=[100, 200]) == ""
-    click.assert_called_once_with(100, 200)
+    click.assert_called_once_with(100, 200, waitTime=0.05)
 
 
 def test_multi_select_refuses_a_blocked_point_before_pressing_ctrl_or_clicking(
@@ -199,7 +199,7 @@ def test_a_failing_window_lookup_does_not_break_the_click(
     monkeypatch.setattr(service.uia, "Click", click)
 
     assert desktop.click(loc=[100, 200]) == ""
-    click.assert_called_once_with(100, 200)
+    click.assert_called_once_with(100, 200, waitTime=0.05)
 
 
 def test_hover_only_reports_no_warning(desktop: Desktop, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -251,4 +251,4 @@ def test_type_on_a_disabled_window_without_a_popup_still_types(
 
     desktop.type(loc=[100, 200], text="hi")
 
-    click.assert_called_once_with(100, 200)
+    click.assert_called_once_with(100, 200, waitTime=0.05)
