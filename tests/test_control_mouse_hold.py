@@ -258,3 +258,53 @@ async def test_gate_proceeds_when_movement_stops_short():
     assert effects == ["clicked"]
     assert time.monotonic() - started >= 0.4  # Waited out the 0.5 s gap.
     assert owner.status()["state"] == "ai"
+
+
+def test_no_task_no_control_releases_after_debounce(monkeypatch):
+    clock = [100.0]
+    owner = _owner(monkeypatch, clock)
+    states = []
+    owner.subscribe(lambda status: states.append(status["state"]))
+    token = owner.begin_call("Click")
+    assert owner.status()["state"] == "ai"
+    owner.end_call(token)
+    clock[0] += 0.5  # Inside the 0.8 s debounce: frame stays, no flicker.
+    assert owner.status()["state"] == "ai"
+    clock[0] += 0.4  # Past it: control released, overlay state off.
+    assert owner.status()["state"] == "ready"
+    assert not owner._suppress
+    assert states[-1] == "ready"
+
+
+def test_next_task_retakes_directly_outside_hold(monkeypatch):
+    clock = [100.0]
+    owner = _owner(monkeypatch, clock)
+    owner.end_call(owner.begin_call("Click"))
+    clock[0] += 5.0
+    assert owner.status()["state"] == "ready"
+    token = owner.begin_call("Type")  # Direct retake, no dialog.
+    assert owner.status()["state"] == "ai"
+    owner.end_call(token)
+
+
+def test_no_task_physical_input_is_not_gated(monkeypatch):
+    clock = [100.0]
+    owner = _owner(monkeypatch, clock)
+    owner.end_call(owner.begin_call("Click"))
+    clock[0] += 5.0
+    assert owner.status()["state"] == "ready"
+    monkeypatch.setattr(control._user32, "CallNextHookEx", lambda *args: 7)
+    data = control._KeyHookData()
+    data.vkCode = 0x41
+    assert owner._physical_key(0, 0x100, ctypes.addressof(data)) == 7
+    assert owner._physical_key(0, 0x101, ctypes.addressof(data)) == 7
+    while not owner._events.empty():
+        owner._handle(owner._events.get_nowait())
+    # Typing with no task running switches to user control; the next task
+    # must wait out the 30 s idle hold instead of grabbing the desktop.
+    assert owner.status()["state"] == "user"
+    clock[0] += 29.0
+    with pytest.raises(ControlBlocked, match="USER_CONTROL"):
+        owner.begin_call("Click")
+    clock[0] += 1.1
+    owner.end_call(owner.begin_call("Click"))

@@ -94,6 +94,7 @@ class ControlCoordinator:
         self._move_started = 0.0  # Start of the current sustained-move run.
         self._last_move_at = 0.0
         self._user_hold = False  # User control triggered; idle timer running.
+        self._idle_release_at: float | None = None  # Debounced no-task release.
         self._motion_since = 0.0
         self._raw_distance = 0.0
         self._raw_device: int | None = None
@@ -357,6 +358,17 @@ class ControlCoordinator:
             return self._set_locked("ready")
         if (
             self._state == "ai"
+            and self._active_calls == 0
+            and self.takes_control_directly()
+            and self._idle_release_at is not None
+            and now >= self._idle_release_at
+        ):
+            # No task, no control: release after a short debounce so rapid
+            # consecutive calls do not flicker the blue frame.
+            self._idle_release_at = None
+            return self._set_locked("ready")
+        if (
+            self._state == "ai"
             and self._active_calls > 0
             and self._active_call_since is not None
             and self.call_lease_timeout_seconds > 0
@@ -364,7 +376,8 @@ class ControlCoordinator:
         ):
             # Time-bound the input suppression lease when an in-flight call stalls.
             return self._set_locked("ready")
-        # Otherwise AI control ends on release(), a user takeover, or shutdown.
+        # Otherwise AI control ends on release(), a user takeover, the
+        # debounced no-task release above, or shutdown.
         return False
 
     def would_ask(self) -> bool:
@@ -530,6 +543,7 @@ class ControlCoordinator:
                 if self._set_locked("ai"):
                     self._visual_event_stamp = baseline
                     changed = True
+                self._idle_release_at = None
                 self._active_calls += 1
                 if self._active_call_since is None:
                     self._active_call_since = now
@@ -594,11 +608,19 @@ class ControlCoordinator:
     def physical_mouse_down(self, button: str) -> bool:
         return {"left": 1, "right": 2, "middle": 3}[button] in self._delivered_mouse
 
+    # Seconds after the last task ends before control is released. Short
+    # enough that the frame goes out promptly, long enough that back-to-back
+    # calls do not flicker it.
+    idle_release_seconds = 0.8
+
     def end_call(self, token: int) -> None:
         with self._lock:
             self._active_calls = max(0, self._active_calls - 1)
             if self._active_calls == 0:
                 self._active_call_since = None
+                if self._state == "ai" and self.takes_control_directly():
+                    self._idle_release_at = time.monotonic() + self.idle_release_seconds
+                    self._release_requested.set()  # Wake the worker to tick it.
 
     def release(self) -> dict:
         """End AI control at the agent's request; a running call stops at its next checkpoint."""

@@ -768,7 +768,10 @@ button switches to your control. User control then lasts until
 `user_control_idle_seconds` (30 by default) pass with no physical mouse or
 keyboard activity, after which a gated call retakes directly; activity
 restarts that timer. Either setting at `0` restores immediate behavior for
-that stage. During AI control your physical keyboard and mouse are never
+that stage. AI controls the desktop only while a task is executing: after
+the last gated call ends, control is released after a 0.8 s debounce
+(back-to-back calls do not flicker the blue frame), the frame goes out, and
+with no task running physical input is not intercepted at all. During AI control your physical keyboard and mouse are never
 swallowed: typing or clicking reaches the app at once and hands the desktop
 to you, mouse movement is not fought over, and the running AI sequence
 yields at its next checkpoint. The only on-screen indication is the bright blue line
