@@ -271,6 +271,8 @@ def test_missed_mouse_release_after_confirmed_takeover_recovers(case):
     owner, _, clock = case
     owner._pressed.clear()
     owner._state = "ready"
+    owner.mouse_takeover_move_seconds = 0  # Legacy distance-threshold mode.
+    owner.user_control_idle_seconds = 0
     token = owner.begin_call("FirstProbe")
     owner._handle(("raw", 1, 500, 0))
     assert owner._state == "user"

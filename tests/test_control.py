@@ -189,6 +189,8 @@ def test_screen_coordinates_never_trigger_mouse_takeover():
 
 def test_raw_mouse_is_per_device_and_relative():
     owner = ready_controller()
+    owner.mouse_takeover_move_seconds = 0  # Legacy distance-threshold mode.
+    owner.user_control_idle_seconds = 0
     owner.begin_call("Move")
     owner._handle(("raw", 1, 499, 0))
     owner._handle(("raw", 2, 499, 0))
@@ -199,6 +201,8 @@ def test_raw_mouse_is_per_device_and_relative():
 
 def test_raw_device_switch_resets_previous_candidate():
     owner = ready_controller()
+    owner.mouse_takeover_move_seconds = 0  # Legacy distance-threshold mode.
+    owner.user_control_idle_seconds = 0
     owner.begin_call("Move")
     owner._handle(("raw", 1, 400, 0))
     owner._handle(("raw", 2, 400, 0))
@@ -275,6 +279,8 @@ def test_small_movement_preserves_current_call(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(control.time, "monotonic", lambda: clock[0])
     owner = ready_controller()
+    owner.mouse_takeover_move_seconds = 0  # Legacy distance-threshold mode.
+    owner.user_control_idle_seconds = 0
     token = owner.begin_call("Type")
     owner._handle(("point", 10, 10, 0x200))
     owner.checkpoint(token)

@@ -686,10 +686,11 @@ enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
 consent_countdown_seconds = 0
-mouse_takeover_hold_seconds = 5.0
+mouse_takeover_move_seconds = 5.0
+user_control_idle_seconds = 30.0
 ```
 
-Physical mouse activity holds the desktop for `mouse_takeover_hold_seconds` (5 by default, `0` = immediate retake); continued movement extends the hold.
+Sustained mouse movement for `mouse_takeover_move_seconds` (5 by default) or a physical key/click switches to user control, which lasts until `user_control_idle_seconds` (30 by default) pass with no physical input; either set to `0` restores immediate behavior for that stage.
 
 預設（`consent_countdown_seconds` = `0`）受控工具直接接管，不彈授權視窗；畫面上只有高亮藍色線條邊框和滑鼠藍色高亮，截圖閃邊預設關（把 `WINDOWS_MCP_DISABLE_FLASH` 設為 `false`、`no`、`off` 或 `WINDOWS_MCP_DISABLE_FLASH=0` 可恢復）。
 

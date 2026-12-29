@@ -281,6 +281,8 @@ def test_fail_open_releases_before_slow_health_probe(monkeypatch):
 
 def test_confirmed_raw_takeover_blocks_new_ai_down(monkeypatch):
     owner = ready_controller()
+    owner.mouse_takeover_move_seconds = 0  # Legacy distance-threshold mode.
+    owner.user_control_idle_seconds = 0
     token = owner.begin_call("Drag")
     owner.checkpoint(token)
     monkeypatch.setattr(control._user32, "CallNextHookEx", lambda *args: 7)
@@ -334,6 +336,8 @@ def test_takeover_between_checkpoint_and_press_injects_no_down(monkeypatch, acti
 
 def test_small_movement_keeps_existing_ledger_enabled():
     owner = ready_controller()
+    owner.mouse_takeover_move_seconds = 0  # Legacy distance-threshold mode.
+    owner.user_control_idle_seconds = 0
     token = owner.begin_call("Move")
     owner._handle(("point", 0, 0, 0x200))
     owner._handle(("raw", 1, 10, 0))

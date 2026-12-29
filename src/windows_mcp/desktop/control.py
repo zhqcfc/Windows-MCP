@@ -67,10 +67,12 @@ class ControlCoordinator:
         self.call_lease_timeout_seconds = 30.0
         self.policy = "relaxed"
         self.consent_countdown_seconds = 0  # 0 = direct control, no consent dialog
-        # After physical mouse activity the person keeps the desktop this
-        # long; gated calls wait out the hold, then take control directly.
-        # 0 restores immediate retake on the next gated call.
-        self.mouse_takeover_hold_seconds = 5.0
+        # Sustained physical mouse movement for this long switches to user
+        # control; then user_control_idle_seconds without physical input
+        # must pass before a gated call may retake directly. Either set to
+        # 0 restores the old immediate behavior for that stage.
+        self.mouse_takeover_move_seconds = 5.0
+        self.user_control_idle_seconds = 30.0
         self._lock = threading.Lock()
         # Granted by the consent prompt; revoked whenever the person takes the desktop.
         self._consented = False
@@ -89,6 +91,9 @@ class ControlCoordinator:
         self._last_point: tuple[int, int] | None = None  # Cursor baseline for activity.
         self._last_move = 0.0
         self._last_input_activity = 0.0  # Last physical mouse/keyboard activity.
+        self._move_started = 0.0  # Start of the current sustained-move run.
+        self._last_move_at = 0.0
+        self._user_hold = False  # User control triggered; idle timer running.
         self._motion_since = 0.0
         self._raw_distance = 0.0
         self._raw_device: int | None = None
@@ -230,7 +235,7 @@ class ControlCoordinator:
         if state != "user":
             wait = 0.0
         elif self.takes_control_directly():
-            wait = self._mouse_hold_remaining_locked(now)
+            wait = self._user_hold_remaining_locked(now)
         else:
             wait = max(0.0, last_input + self.idle_timeout_seconds - now)
         return {
@@ -322,18 +327,29 @@ class ControlCoordinator:
         recent = (
             stamp > 0 and stamp >= self._input_floor and now - stamp < self.idle_timeout_seconds
         )
-        if self._state == "ready" and recent:
+        if self._state == "ready" and recent and (
+            self._user_hold or not self.takes_control_directly() or self.mouse_takeover_move_seconds <= 0
+        ):
+            # In direct mode a brief mouse move alone does not switch owner;
+            # sustained movement or a key/click triggers user control.
             self._last_user = self._last_physical_event
             return self._set_locked("user")
         if self._state == "ai" and not self._visual_armed and self._physical_takeover_locked():
             self._last_user = now
             return self._set_locked("user")
+        user_timeout = (
+            self.user_control_idle_seconds
+            if self.takes_control_directly() and self._user_hold
+            else self.idle_timeout_seconds
+        )
         if (
             self._state == "user"
             and not self._pressed
             and not self._mouse_down
-            and now - max(self._last_user, self._last_physical_event) >= self.idle_timeout_seconds
+            and now - max(self._last_user, self._last_physical_event) >= user_timeout
         ):
+            self._user_hold = False
+            self._move_started = 0.0
             return self._set_locked("ready")
         if (
             self._state == "ai"
@@ -361,21 +377,50 @@ class ControlCoordinator:
         """
         return self.consent_countdown_seconds <= 0
 
-    def _mouse_hold_remaining_locked(self, now: float) -> float:
-        """Seconds until a gated call may retake after physical mouse use."""
-        hold = self.mouse_takeover_hold_seconds
-        if hold <= 0 or self._last_input_activity <= 0:
+    def _user_hold_remaining_locked(self, now: float) -> float:
+        """Seconds of user control left before a gated call may retake."""
+        idle = self.user_control_idle_seconds
+        if not self._user_hold or idle <= 0 or self._last_input_activity <= 0:
             return 0.0
         if self._last_input_activity < self._input_floor:
             return 0.0  # Activity the consent floor already discounted.
-        return max(0.0, self._last_input_activity + hold - now)
+        return max(0.0, self._last_input_activity + idle - now)
 
-    def mouse_hold_remaining(self) -> float:
-        """Public hold countdown for the tool gate's bounded wait."""
+    def user_hold_remaining(self) -> float:
+        """Public user-control countdown for the tool gate."""
         with self._lock:
-            if self._state != "user" or not self.takes_control_directly():
+            if not self.takes_control_directly():
                 return 0.0
-            return self._mouse_hold_remaining_locked(time.monotonic())
+            return self._user_hold_remaining_locked(time.monotonic())
+
+    def _accumulating_locked(self, now: float) -> bool:
+        """Whether sustained mouse movement is building toward user control."""
+        return bool(
+            self.mouse_takeover_move_seconds > 0
+            and not self._user_hold
+            and self._move_started > 0
+            and now - self._last_move_at <= 0.5
+        )
+
+    def move_accumulation_active(self) -> bool:
+        with self._lock:
+            return self.takes_control_directly() and self._accumulating_locked(
+                time.monotonic()
+            )
+
+    def _note_move_locked(self, stamp: float) -> bool:
+        """Track sustained movement; True when it triggers user control.
+
+        Gaps under 0.5 s (the existing raw-motion segment gap) do not break
+        the run; a longer pause restarts the accumulation.
+        """
+        if self._move_started <= 0 or stamp - self._last_move_at > 0.5:
+            self._move_started = stamp
+        self._last_move_at = max(self._last_move_at, stamp)
+        return (
+            self.mouse_takeover_move_seconds > 0
+            and stamp - self._move_started >= self.mouse_takeover_move_seconds
+        )
 
     def open_consent(self) -> bool:
         """Start a consent prompt if this call would begin a new AI control period."""
@@ -440,7 +485,8 @@ class ControlCoordinator:
                 and not self._fast_pending
                 and not self._rotating
                 and not self._visual_paused
-                and self._mouse_hold_remaining_locked(now) <= 0
+                and self._user_hold_remaining_locked(now) <= 0
+                and not self._accumulating_locked(now)
             ):
                 # Direct control: hand the desktop over now, no dialog and no
                 # idle wait. Input from before this moment must not flip the
@@ -510,6 +556,658 @@ class ControlCoordinator:
                 or self._rotating
                 or self._emergency
                 or not self._suppress
+                or self._accumulating_locked(time.monotonic())
+            ):
+                status = self._snapshot_locked(time.monotonic())
+                status["executed_steps"] = get_step_count()
+                raise ControlBlocked("CONTROL_PREEMPTED", status)
+
+    def checkpoint_current(self) -> None:
+        """Validate each desktop input step inside a guarded MCP call."""
+        token = current_token.get()
+        if token is not None:
+            self.checkpoint(token)
+
+    def record_step_current(self) -> None:
+        counter = current_steps.get()
+        if current_token.get() is not None and counter is not None:
+            counter.value += 1
+
+    def physical_key_down(self, vk: int) -> bool:
+        # A swallowed physical down did not reach the app, so the AI must
+        # release its own injected down when its tool is preempted. Hook
+        # callbacks mutate this set concurrently: use atomic membership checks
+        # rather than iterating it while resolving left/right modifiers.
+        normalized = _key(vk)
+        aliases = {
+            0x10: (0x10, 0xA0, 0xA1),
+            0x11: (0x11, 0xA2, 0xA3),
+            0x12: (0x12, 0xA4, 0xA5),
+        }
+        return any(key in self._delivered_keys for key in aliases.get(normalized, (vk,)))
+
+    def physical_mouse_down(self, button: str) -> bool:
+        return {"left": 1, "right": 2, "middle": 3}[button] in self._delivered_mouse
+
+    def end_call(self, token: int) -> None:
+        with self._lock:
+            self._active_calls = max(0, self._active_calls - 1)
+            if self._active_calls == 0:
+                self._active_call_since = None
+
+    def release(self) -> dict:
+        """End AI control at the agent's request; a running call stops at its next checkpoint."""
+        now = time.monotonic()
+        with self._lock:
+            changed = self._state == "ai" and self._set_locked("ready")
+            result = self._snapshot_locked(now)
+        if changed:
+            self._notify(result)
+        return result
+
+    def start(self) -> None:
+        if not self.enabled:
+            self.input_ledger.enable()
+            return  # No physical input monitor, watchdog, or ownership notifications.
+        if self._thread and self._thread.is_alive():
+            if self._stop.is_set():
+                raise RuntimeError("Previous physical input monitor has not stopped")
+            return
+        self._stop.clear()
+        self._fault_token = object()
+        self._rehook_completed = None
+        self._release_requested.clear()
+        self._ready.clear()
+        self._startup_error = None
+        self._emergency = False
+        self._fail_reason = None
+        self._fast_takeover = False
+        self._fast_pending = False
+        self._rotating = False
+        if not _interactive_desktop():
+            # A locked or disconnected session must not fail the whole server (#710):
+            # start unavailable and let the watchdog bring the monitor up when the
+            # desktop is back, without a restart.
+            self._start_unavailable()
+            return
+        self.input_ledger.release_all()
+        self.input_ledger.enable()
+        self._start_monitor()
+        self._start_watchdog()
+        with self._lock:
+            now = time.monotonic()
+            # A new server must not impose a cooldown without physical input.
+            elapsed = now - self._last_physical_event
+            recent_input = self._last_physical_event > 0 and elapsed < self.idle_timeout_seconds
+            if recent_input:
+                self._last_user = self._last_physical_event
+            self._set_locked("user" if recent_input else "ready")
+            result = self._snapshot_locked(now)
+        self._notify(result)
+
+    def _start_monitor(self) -> None:
+        """Start the raw-input thread and wait until its hooks are installed."""
+        self._ready.clear()
+        self._startup_error = None
+        self._thread = threading.Thread(target=self._run, name="windows-mcp-input", daemon=True)
+        self._thread.start()
+        if not self._ready.wait(3.0) or self._startup_error:
+            self._thread.join(timeout=2.0)
+            raise RuntimeError("Physical input monitor could not start") from self._startup_error
+
+    def _start_watchdog(self) -> None:
+        self._watchdog = threading.Thread(
+            target=self._watch, name="windows-mcp-input-watch", daemon=True
+        )
+        self._watchdog.start()
+
+    def _start_unavailable(self) -> None:
+        """Run with control unavailable while there is no input desktop (#710).
+
+        Everything that does not need physical input keeps working: the MCP tools,
+        the watchdog, and ownership status. A gated call refuses with this reason,
+        exactly as it does when the desktop disappears after startup.
+        """
+        self._fail_reason = "No active interactive desktop for physical input control"
+        self._emergency = True
+        self.input_ledger.block_new()
+        # Set the state before starting the watchdog: if the desktop comes back
+        # while it starts, the worker must not have its recovery overwritten by
+        # this write. (#710)
+        with self._lock:
+            changed = self._set_locked("unavailable")
+            result = self._snapshot_locked(time.monotonic())
+        self._start_watchdog()
+        if changed:
+            self._notify(result)
+
+    def _ensure_monitor(self) -> bool:
+        """Start the input monitor once a desktop exists again. Never raises."""
+        if self._thread is not None and self._thread.is_alive():
+            return True
+        try:
+            self._start_monitor()
+        except RuntimeError:
+            self._fail_reason = "Physical input monitor could not start"
+            self._emergency = True
+            return False
+        # The hooks are installed, so recovery may reopen the lease on the next
+        # healthy pass without waiting for a periodic rotation.
+        self._rehook_completed = self._fault_token
+        self._release_requested.set()
+        return True
+
+    def stop(self) -> None:
+        if not self.enabled:
+            self.input_ledger.block_new()
+            self.input_ledger.release_all()
+            return
+        self._stop.set()  # Publish shutdown before revoking input permissions.
+        self._suppress = False
+        self.input_ledger.block_new()
+        self._release_requested.set()  # Wake the watchdog before joining it.
+        self._wake_pump()  # The pump may be parked until its next hook rotation.
+        # Join the watchdog first: it may be in the middle of starting the
+        # monitor thread, and joining an unstarted thread raises and skips the
+        # rest of the clean-up. (#710)
+        if self._watchdog:
+            self._watchdog.join(timeout=1.0)
+        if self._thread:
+            self._thread.join(timeout=2.0)
+        with self._lock:
+            changed = self._set_locked("unavailable")
+            result = self._snapshot_locked(time.monotonic())
+        try:
+            self.input_ledger.release_all()
+        finally:
+            if changed:
+                self._notify(result)
+        if (self._thread and self._thread.is_alive()) or (
+            self._watchdog and self._watchdog.is_alive()
+        ):
+            raise RuntimeError("Physical input monitor did not stop cleanly")
+        self._events = queue.Queue(maxsize=4096)
+        self._pressed.clear()
+        self._mouse_down.clear()
+        self._delivered_keys.clear()
+        self._delivered_mouse.clear()
+        self._quarantine.clear()
+        self._thread = self._watchdog = None
+
+    def fail_open_with_reason(self, reason: str | None) -> None:
+        """Fail open and remember *reason* for the unavailable status."""
+        self._fail_open(reason=reason)
+
+    def _fail_open(self, reason: str | None = None) -> None:
+        if reason:
+            self._fail_reason = reason
+        self._fault_token = object()  # Invalidate any older successful hook installation.
+        self._emergency = True  # Publish the fault before revoking input permissions.
+        self._suppress = False
+        self._deadline = 0.0
+        self.input_ledger.block_new()  # Atomic flag; hooks must never wait for AI injection.
+        self._rotate = True
+        self._wake_pump()  # Reinstall hooks now, not at the next rotation.
+        # Hook callbacks must not wait on SendInput or the ledger lock. Wake
+        # the existing watchdog to clear AI holds immediately off-hook.
+        self._release_requested.set()
+
+    def _mark_unavailable(self) -> None:
+        # Clear injected holds before any visual or MCP listener can delay us.
+        self.input_ledger.block_new()
+        try:
+            self.input_ledger.release_all()
+        except Exception:
+            pass  # Keep failed holds for the next watchdog/recovery attempt.
+        if not self._lock.acquire(blocking=False):
+            return
+        try:
+            changed = self._set_locked("unavailable")
+            result = self._snapshot_locked(time.monotonic())
+        finally:
+            self._lock.release()
+        if changed:
+            self._notify(result)
+
+    def _recover_after_rehook(
+        self, fault=None, *, healthy: bool | None = None, sampled_at: float | None = None
+    ) -> None:
+        """Reopen the lease only after hooks, display and held inputs are safe."""
+        if healthy is not None and sampled_at is None:
+            return  # A caller-supplied health result must include its observation time.
+        fault = self._fault_token if fault is None else fault
+
+        def current():
+            if fault is not self._fault_token or self._stop.is_set():
+                return False
+            return sampled_at is None or time.monotonic() - sampled_at < 0.25
+
+        if not self._emergency or not current():
+            return
+        try:
+            self.input_ledger.release_all()
+            if self.input_ledger.pending():
+                return
+            # Production supplies its freshly throttled health result. Direct
+            # callers must obtain their own proof, never reuse a cached result.
+            if healthy is None:
+                healthy = (
+                    self._health_probe is None or self._health_probe()
+                ) and _interactive_desktop()
+                sampled_at = time.monotonic()
+            if not healthy:
+                return
+            with self._lock:
+                if not current():
+                    return
+                self.input_ledger.enable()
+                if not current():
+                    self.input_ledger.block_new()
+                    return
+                self._emergency = False
+                self._fail_reason = None
+                self._fast_takeover = False
+                self._fast_pending = False
+                self._last_user = time.monotonic()
+                changed = self._set_locked("user")
+                if not current():
+                    self._emergency = True
+                    self._set_locked("unavailable")
+                    self.input_ledger.block_new()
+                    return
+                result = self._snapshot_locked(self._last_user)
+        except Exception:
+            return  # A failed release or health check keeps control unavailable.
+        if changed:
+            self._notify(result)
+
+    def _wake_pump(self) -> None:
+        """End the hook pump's current wait; never blocks, safe in hook callbacks."""
+        try:
+            wake_pump(self._pump_event)
+        except Exception:
+            pass  # Called from fail-open paths, which must never raise.
+
+    def _queue(self, event: tuple) -> None:
+        try:
+            self._events.put_nowait(event)
+            self._release_requested.set()  # Wake coordination without blocking the hook pump.
+        except queue.Full:
+            self._fail_open()
+
+    def _physical_mouse(self, code, wparam, lparam):
+        return control_hooks.physical_mouse(self, code, wparam, lparam)
+
+    def _physical_key(self, code, wparam, lparam):
+        return control_hooks.physical_key(self, code, wparam, lparam)
+
+    def _raw_input(self, lparam) -> None:
+        control_hooks.raw_input(self, lparam)
+
+    def _handle(self, event: tuple) -> None:
+        now = time.monotonic()
+        with self._lock:
+            if self._emergency:
+                changed = self._set_locked("unavailable")
+            else:
+                changed = self._tick_locked(now)
+                kind = event[0]
+                # Queued events carry no stamp; if the newest input predates the
+                # consent floor, so does every event still waiting in the queue.
+                user_input = (
+                    kind in ("key", "point", "raw")
+                    and self._last_physical_event >= self._input_floor
+                )
+                deliberate = kind == "key" or (
+                    kind == "point" and len(event) > 3 and event[3] != 0x200
+                )
+                moving = kind == "raw" or (
+                    kind == "point" and len(event) > 3 and event[3] == 0x200
+                )
+                triggered = False
+                if user_input and kind in ("key", "point", "raw"):
+                    # Physical activity refreshes the user-control idle
+                    # timer. Injected AI input is filtered in the hooks and
+                    # never reaches this queue.
+                    stamp = event[4] if kind == "raw" and len(event) > 4 else now
+                    self._last_input_activity = max(self._last_input_activity, stamp)
+                    if moving and stamp >= self._input_floor:
+                        triggered = self._note_move_locked(stamp)
+                    if deliberate or triggered:
+                        # A key/click switches at once; mouse movement only
+                        # after mouse_takeover_move_seconds of sustained use.
+                        self._user_hold = True
+                if user_input and self._state == "ai" and (
+                    deliberate or triggered or not self._visual_armed
+                ):
+                    self._last_user = now
+                    changed = self._set_locked("user") or changed
+                # The tick above may expire the AI lease before this queued
+                # takeover is consumed. Always acknowledge its fast-path flag.
+                if kind == "hotkey":
+                    self._last_user = now
+                    changed = self._set_locked("user") or changed
+                    self._fast_takeover = False
+                elif user_input and self._state in ("ready", "user") and (
+                    deliberate or triggered or self._user_hold
+                ):
+                    self._last_user = now
+                    changed = self._set_locked("user") or changed
+                elif (
+                    kind == "raw"
+                    and self._state == "ai"
+                    and self.mouse_takeover_move_seconds <= 0
+                ):
+                    # Legacy distance threshold, only when sustained-move
+                    # takeover is disabled.
+                    device, dx, dy = event[1:4]
+                    stamp = event[4] if len(event) > 4 else now
+                    if (dx or dy) and stamp >= max(self._motion_since, self._input_floor):
+                        if device != self._raw_device or stamp - self._last_move >= 0.5:
+                            self._raw_distance = 0.0
+                        self._raw_device = device
+                        self._last_move = stamp
+                        self._raw_distance += math.hypot(dx, dy)
+                        if self._raw_distance >= self.mouse_takeover_units:
+                            self._last_user = now
+                            self._user_hold = True
+                            changed = self._set_locked("user") or changed
+            result = self._snapshot_locked(now)
+        if changed:
+            self._notify(result)
+        return result
+
+    def _notify(self, result: dict) -> None:
+        if result["state"] != "ai":
+            # Serialize hold cleanup against a new lease, before any listener
+            # can wait on a visual effect or an MCP transport.
+            with self._lock:
+                if result["generation"] != self._generation:
+                    return
+                try:
+                    self.input_ledger.release_all()
+                except Exception:
+                    self._fail_open()
+                    self._set_locked("unavailable")
+                    result = self._snapshot_locked(time.monotonic())
+        for listener in tuple(self._listeners):
+            try:
+                listener(result)
+            except Exception:
+                pass  # A disconnected MCP session must not hold desktop control.
+
+    def _set_locked(self, state: str) -> bool:
+        if state == self._state:
+            return False
+        previous, self._state = self._state, state
+        if state != "ai":
+            self.input_ledger.block_new()
+        if state in ("user", "unavailable"):
+            self._consented = False
+        if state == "ready":
+            self._declined = False
+        elif state == "user" and previous == "ai":
+            self._declined = True
+        self._generation += 1
+        self._visual_armed = state == "ai" and self._health_probe is None
+        self._visual_paused = False
+        self._visual_event_stamp = self._last_physical_event
+        self._raw_distance = 0.0
+        self._raw_device = None
+        if state == "ai":
+            self._motion_since = time.monotonic()
+        if state != "takeover_pending":
+            self._fast_pending = False
+        suppress = self._visual_armed and not self._emergency
+        if self._stop.is_set():
+            suppress = False
+            self.input_ledger.block_new()
+        # Hooks read _suppress, then _deadline, without our lock. Publish a new deadline
+        # first and leave the old one when suppression ends: resetting it would look like
+        # an expired deadline to a hook that has just read _suppress as True.
+        if suppress:
+            self._deadline = time.monotonic() + 1.0
+        self._suppress = suppress
+        # Each state has its own worker cadence: re-plan the worker's wait now.
+        self._release_requested.set()
+        return True
+
+    def _tick_locked(self, now: float) -> bool:
+        # Zero means no input has been observed, even with a timeout longer than uptime.
+        stamp = self._last_physical_event
+        recent = (
+            stamp > 0 and stamp >= self._input_floor and now - stamp < self.idle_timeout_seconds
+        )
+        if self._state == "ready" and recent and (
+            self._user_hold or not self.takes_control_directly() or self.mouse_takeover_move_seconds <= 0
+        ):
+            # In direct mode a brief mouse move alone does not switch owner;
+            # sustained movement or a key/click triggers user control.
+            self._last_user = self._last_physical_event
+            return self._set_locked("user")
+        if self._state == "ai" and not self._visual_armed and self._physical_takeover_locked():
+            self._last_user = now
+            return self._set_locked("user")
+        user_timeout = (
+            self.user_control_idle_seconds
+            if self.takes_control_directly() and self._user_hold
+            else self.idle_timeout_seconds
+        )
+        if (
+            self._state == "user"
+            and not self._pressed
+            and not self._mouse_down
+            and now - max(self._last_user, self._last_physical_event) >= user_timeout
+        ):
+            self._user_hold = False
+            self._move_started = 0.0
+            return self._set_locked("ready")
+        if (
+            self._state == "ai"
+            and self._active_calls > 0
+            and self._active_call_since is not None
+            and self.call_lease_timeout_seconds > 0
+            and now - self._active_call_since >= self.call_lease_timeout_seconds
+        ):
+            # Time-bound the input suppression lease when an in-flight call stalls.
+            return self._set_locked("ready")
+        # Otherwise AI control ends on release(), a user takeover, or shutdown.
+        return False
+
+    def would_ask(self) -> bool:
+        """Whether a call while the person uses the desktop should ask instead of failing."""
+        return self.consent_countdown_seconds > 0 and not self._declined
+
+    def takes_control_directly(self) -> bool:
+        """Whether a gated call takes the desktop at once, with no consent dialog.
+
+        This is the default (``consent_countdown_seconds = 0``): even while the
+        person is using the computer, or right after they took it back, the
+        next gated call starts AI control immediately instead of waiting for
+        ``idle_timeout_seconds`` of inactivity.
+        """
+        return self.consent_countdown_seconds <= 0
+
+    def _user_hold_remaining_locked(self, now: float) -> float:
+        """Seconds of user control left before a gated call may retake."""
+        idle = self.user_control_idle_seconds
+        if not self._user_hold or idle <= 0 or self._last_input_activity <= 0:
+            return 0.0
+        if self._last_input_activity < self._input_floor:
+            return 0.0  # Activity the consent floor already discounted.
+        return max(0.0, self._last_input_activity + idle - now)
+
+    def user_hold_remaining(self) -> float:
+        """Public user-control countdown for the tool gate."""
+        with self._lock:
+            if not self.takes_control_directly():
+                return 0.0
+            return self._user_hold_remaining_locked(time.monotonic())
+
+    def _accumulating_locked(self, now: float) -> bool:
+        """Whether sustained mouse movement is building toward user control."""
+        return bool(
+            self.mouse_takeover_move_seconds > 0
+            and not self._user_hold
+            and self._move_started > 0
+            and now - self._last_move_at <= 0.5
+        )
+
+    def move_accumulation_active(self) -> bool:
+        with self._lock:
+            return self.takes_control_directly() and self._accumulating_locked(
+                time.monotonic()
+            )
+
+    def _note_move_locked(self, stamp: float) -> bool:
+        """Track sustained movement; True when it triggers user control.
+
+        Gaps under 0.5 s (the existing raw-motion segment gap) do not break
+        the run; a longer pause restarts the accumulation.
+        """
+        if self._move_started <= 0 or stamp - self._last_move_at > 0.5:
+            self._move_started = stamp
+        self._last_move_at = max(self._last_move_at, stamp)
+        return (
+            self.mouse_takeover_move_seconds > 0
+            and stamp - self._move_started >= self.mouse_takeover_move_seconds
+        )
+
+    def open_consent(self) -> bool:
+        """Start a consent prompt if this call would begin a new AI control period."""
+        if self.status()["state"] not in ("ready", "user"):
+            return False  # Within a lease, or blocked anyway by begin_call.
+        with self._lock:
+            if (
+                self._consented
+                or self._declined
+                or self.consent_countdown_seconds <= 0
+                or self._state not in ("ready", "user")
+            ):
+                return False
+            # Moving the mouse to the prompt must not count as taking the desktop.
+            self._input_floor = math.inf
+            self._consent_started = time.monotonic()
+            return True
+
+    def close_consent(self, answer: str) -> None:
+        """Apply allow, deny, timeout or error; an ignored prompt with input denies."""
+        now = time.monotonic()
+        changed = False
+        with self._lock:
+            touched = self._last_physical_event > self._consent_started
+            granted = answer == "allow" or (answer == "timeout" and not touched)
+            # Input that answered the prompt, or follows a click on Allow within the grace,
+            # is not a takeover. Input after an unattended countdown still is.
+            if not granted:
+                self._input_floor = 0.0
+            elif answer == "allow":
+                self._input_floor = now + _CONSENT_GRACE_SECONDS
+            else:
+                self._input_floor = now
+            if granted and self._state == "user":
+                changed = self._set_locked("ready")  # The person at the desk handed it over.
+            elif touched and not granted and self._state == "ready":
+                self._last_user = now
+                changed = self._set_locked("user")
+            self._consented = granted
+            self._declined = touched and not granted
+            result = self._snapshot_locked(now)
+        if changed:
+            self._notify(result)
+
+    def begin_call(self, name: str) -> int:
+        if self._emergency:
+            self._mark_unavailable()
+        now = time.monotonic()
+        blocked: tuple[str, dict] | None = None
+        with self._lock:
+            # Hooks can deliver input while enable() waits for the ledger lock.
+            baseline = self._last_physical_event
+            changed = self._set_locked("unavailable") if self._emergency else self._tick_locked(now)
+            if self._pressed or self._mouse_down:
+                blocked = ("PHYSICAL_INPUT_HELD", self._snapshot_locked(now))
+            elif (
+                self._state == "user"
+                and self.takes_control_directly()
+                and not self._stop.is_set()
+                and not self._emergency
+                and not self._fast_takeover
+                and not self._fast_pending
+                and not self._rotating
+                and not self._visual_paused
+                and self._user_hold_remaining_locked(now) <= 0
+                and not self._accumulating_locked(now)
+            ):
+                # Direct control: hand the desktop over now, no dialog and no
+                # idle wait. Input from before this moment must not flip the
+                # state straight back to the user (same floor the consent
+                # timeout path sets); a later deliberate takeover still works.
+                self._input_floor = now
+                self._consented = True
+                changed = self._set_locked("ready") or changed
+            elif (
+                self._stop.is_set()
+                or self._emergency
+                or self._fast_takeover
+                or self._fast_pending
+                or self._rotating
+                or self._visual_paused
+                or self._state not in ("ready", "ai")
+            ):
+                status = self._snapshot_locked(now)
+                code = {"user": "USER_CONTROL", "takeover_pending": "TAKEOVER_PENDING"}.get(
+                    status["state"], "CONTROL_UNAVAILABLE"
+                )
+                blocked = (code, status)
+            if blocked is None:
+                try:
+                    self.input_ledger.enable()  # Any failed release keeps the lease closed.
+                except RuntimeError:
+                    self._fail_open()
+                    changed = self._set_locked("unavailable") or changed
+                    blocked = ("CONTROL_UNAVAILABLE", self._snapshot_locked(now))
+            if blocked is None and (
+                self._stop.is_set() or self._emergency or self._fast_takeover or self._fast_pending
+            ):
+                self.input_ledger.block_new()
+                blocked = ("CONTROL_UNAVAILABLE", self._snapshot_locked(now))
+            if blocked is None:
+                if self._set_locked("ai"):
+                    self._visual_event_stamp = baseline
+                    changed = True
+                self._active_calls += 1
+                if self._active_call_since is None:
+                    self._active_call_since = now
+                token = self._generation
+                result = self._snapshot_locked(now)
+                needs_arm = changed or (self._health_probe is not None and not self._visual_armed)
+        if blocked is not None:
+            if changed:
+                self._notify(blocked[1])
+            raise ControlBlocked(blocked[0], blocked[1])
+        if needs_arm:
+            self._begin_notification.active = True
+            try:
+                self._notify(result)
+            finally:
+                self._begin_notification.active = False
+        return token
+
+    def checkpoint(self, token: int) -> None:
+        with self._lock:
+            request_closed = current_request_closed.get()
+            if (
+                (request_closed is not None and request_closed.is_set())
+                or self._stop.is_set()
+                or self._state != "ai"
+                or self._generation != token
+                or self._fast_takeover
+                or self._fast_pending
+                or self._rotating
+                or self._emergency
+                or not self._suppress
+                or self._accumulating_locked(time.monotonic())
             ):
                 status = self._snapshot_locked(time.monotonic())
                 status["executed_steps"] = get_step_count()

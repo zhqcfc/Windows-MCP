@@ -300,7 +300,8 @@ def test_default_is_direct_control_with_no_prompt():
 
 def test_direct_control_takes_over_while_user_is_active():
     owner = control.ControlCoordinator()  # Default: direct, no dialog.
-    owner.mouse_takeover_hold_seconds = 0  # Old immediate-retake behavior.
+    owner.mouse_takeover_move_seconds = 0  # Old immediate-retake behavior.
+    owner.user_control_idle_seconds = 0
     owner._state = "ready"
     _physical_input(owner)
     assert owner.status()["state"] == "user"
@@ -322,7 +323,8 @@ def test_direct_control_retakes_after_user_takeover():
 @pytest.mark.asyncio
 async def test_gate_never_asks_by_default():
     owner = control.ControlCoordinator()
-    owner.mouse_takeover_hold_seconds = 0  # Old immediate-retake behavior.
+    owner.mouse_takeover_move_seconds = 0  # Old immediate-retake behavior.
+    owner.user_control_idle_seconds = 0
     owner._state = "ready"
     _physical_input(owner)
     assert owner.status()["state"] == "user"

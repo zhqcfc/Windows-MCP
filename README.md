@@ -731,7 +731,8 @@ enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
 consent_countdown_seconds = 0
-mouse_takeover_hold_seconds = 5.0
+mouse_takeover_move_seconds = 5.0
+user_control_idle_seconds = 30.0
 ```
 
 Or override it for one MCP server launch:
@@ -759,15 +760,18 @@ setting is unchanged. When control is enabled, the idle timer restarts with phys
 input, so shortening it does not allow gated calls while you keep using the computer.
 
 By default (`consent_countdown_seconds = 0`) a gated call takes control directly:
-no consent dialog and no idle wait. The one exception is your physical mouse:
-moving it (substantially, during AI control) returns the desktop to you, and
-`mouse_takeover_hold_seconds` (5 by default) must pass with no further mouse
-activity before a gated call may retake it; continued movement extends the
-hold, gated calls wait it out within a bound, and setting it to `0` restores
-immediate retake. During AI control your physical keyboard and mouse are never
-swallowed: typing or clicking reaches the app at once, hands the desktop to
-you, and starts the same hold; the running AI sequence yields at its next
-checkpoint. The only on-screen indication is the bright blue line
+no consent dialog and no idle wait. The exception is you operating the
+computer: moving the physical mouse continuously for
+`mouse_takeover_move_seconds` (5 by default; pauses under 0.5 s do not break
+the run, a brief touch does not switch) or pressing a physical key or mouse
+button switches to your control. User control then lasts until
+`user_control_idle_seconds` (30 by default) pass with no physical mouse or
+keyboard activity, after which a gated call retakes directly; activity
+restarts that timer. Either setting at `0` restores immediate behavior for
+that stage. During AI control your physical keyboard and mouse are never
+swallowed: typing or clicking reaches the app at once and hands the desktop
+to you, mouse movement is not fought over, and the running AI sequence
+yields at its next checkpoint. The only on-screen indication is the bright blue line
 frame and the blue cursor glow; there is no banner or other prompt, and the
 screenshot flash is off unless opted back in (see `WINDOWS_MCP_DISABLE_FLASH`).
 Set `consent_countdown_seconds` to 1-60 to opt back into the prompt: before AI
