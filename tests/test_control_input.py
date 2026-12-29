@@ -285,7 +285,8 @@ def test_confirmed_raw_takeover_blocks_new_ai_down(monkeypatch):
     owner.checkpoint(token)
     monkeypatch.setattr(control._user32, "CallNextHookEx", lambda *args: 7)
     data = control._MouseHookData()
-    assert owner._physical_mouse(0, 0x200, ctypes.addressof(data)) == 1
+    # Physical mouse movement is forwarded, never swallowed during AI control.
+    assert owner._physical_mouse(0, 0x200, ctypes.addressof(data)) == 7
     assert not owner._fast_pending
     owner.checkpoint(token)
     owner._handle(owner._events.get_nowait())

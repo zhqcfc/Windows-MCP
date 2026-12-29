@@ -62,6 +62,9 @@ class ControlConfig:
     # Countdown before AI starts a new control period. The default 0 takes
     # control directly with no consent dialog; set 1-60 to opt back into it.
     consent_countdown_seconds: int = 0
+    # Seconds the person keeps the desktop after physical mouse activity
+    # before a gated call may retake it directly; 0 = retake at once.
+    mouse_takeover_hold_seconds: float = 5.0
 
 
 @dataclass
@@ -251,6 +254,24 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
             raise ValueError("control.consent_countdown_seconds must be between 0 and 60")
         cfg.control.consent_countdown_seconds = value
 
+    if "mouse_takeover_hold_seconds" in control:
+        raw_hold = control["mouse_takeover_hold_seconds"]
+        if isinstance(raw_hold, bool) or not isinstance(raw_hold, (int, float)):
+            raise ValueError(
+                "control.mouse_takeover_hold_seconds must be a finite number between 0 and 60"
+            )
+        try:
+            hold = float(raw_hold)
+        except OverflowError:
+            raise ValueError(
+                "control.mouse_takeover_hold_seconds must be a finite number between 0 and 60"
+            ) from None
+        if not math.isfinite(hold) or not 0 <= hold <= 60:
+            raise ValueError(
+                "control.mouse_takeover_hold_seconds must be a finite number between 0 and 60"
+            )
+        cfg.control.mouse_takeover_hold_seconds = hold
+
     for key in ("mouse_takeover_units", "mouse_takeover_pixels"):
         if key in control:
             value = _strict_int(control[key], f"control.{key}")
@@ -339,6 +360,10 @@ def write_config(cfg: WindowsMCPConfig, path: Path) -> None:
         control_lines.append(f"enabled = {str(ctrl.enabled).lower()}")
     if ctrl.idle_timeout_seconds != default_ctrl.idle_timeout_seconds:
         control_lines.append(f"idle_timeout_seconds = {ctrl.idle_timeout_seconds}")
+    if ctrl.mouse_takeover_hold_seconds != default_ctrl.mouse_takeover_hold_seconds:
+        control_lines.append(
+            f"mouse_takeover_hold_seconds = {ctrl.mouse_takeover_hold_seconds}"
+        )
     if control_lines:
         lines += ["[control]", *control_lines, ""]
 

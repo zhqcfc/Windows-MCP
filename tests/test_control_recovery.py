@@ -246,14 +246,15 @@ def test_missed_alt_tab_release_between_ai_calls_recovers(case):
     owner._pressed.clear()
     owner._state = "ready"
     token = owner.begin_call("FirstProbe")
-    # Physical downs during suppression are recorded; both ups are lost.
+    # Physical downs during AI control are recorded; both ups are lost.
     owner._pressed.update({0xA4, 0x09})
     owner._last_physical_event = clock[0]
     owner._handle(("key",))
     owner.end_call(token)
     clock[0] += 20
     owner._handle(("tick",))
-    assert owner.status()["state"] == "ai"
+    # The physical key handed the desktop to the user; idle since then.
+    assert owner.status()["state"] == "ready"
     with pytest.raises(control.ControlBlocked, match="PHYSICAL_INPUT_HELD"):
         owner.begin_call("BlockedProbe")
     # A real held key must keep blocking while AI idles; no timeout clears it.

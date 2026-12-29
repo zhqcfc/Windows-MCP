@@ -208,6 +208,31 @@ class ControlToolGate(Middleware):
                     self.controller.end_call(token)
             raise
 
+    async def _wait_mouse_hold(self) -> None:
+        """Wait out the physical-mouse hold, bounded, then take over directly.
+
+        Continued mouse movement extends the hold, so the total wait is
+        capped; past the cap the call fails with USER_CONTROL instead of
+        hanging while the person keeps using the mouse.
+        """
+        remaining_fn = getattr(self.controller, "mouse_hold_remaining", None)
+        if remaining_fn is None:
+            return
+        remaining = remaining_fn()
+        if remaining <= 0:
+            return
+        hold = float(getattr(self.controller, "mouse_takeover_hold_seconds", remaining))
+        deadline = time.monotonic() + hold * 2 + 1.0
+        while remaining > 0:
+            if time.monotonic() >= deadline:
+                from windows_mcp.desktop.control import ControlBlocked
+
+                raise self._blocked(
+                    ControlBlocked("USER_CONTROL", self.controller.status())
+                )
+            await asyncio.sleep(min(remaining, 0.05))
+            remaining = remaining_fn()
+
     async def _request_consent(self) -> None:
         """Ask the person before a new control period; raise unless allowed."""
         if self.ask_consent is None or not self.controller.open_consent():
@@ -277,6 +302,7 @@ class ControlToolGate(Middleware):
             except asyncio.TimeoutError:
                 reject_user_state()
         try:
+            await self._wait_mouse_hold()
             await self._request_consent()
             try:
                 token = await self._begin_call(name)

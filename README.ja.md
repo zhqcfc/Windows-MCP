@@ -685,7 +685,10 @@ enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
 consent_countdown_seconds = 0
+mouse_takeover_hold_seconds = 5.0
 ```
+
+Physical mouse activity holds the desktop for `mouse_takeover_hold_seconds` (5 by default, `0` = immediate retake); continued movement extends the hold.
 
 既定では（`consent_countdown_seconds` = `0`）制御対象の呼び出しがダイアログなしで直接制御を取得します。表示されるのは青い線のフレームとカーソルの青い光だけです。スクリーンショットのフラッシュはオフです（`WINDOWS_MCP_DISABLE_FLASH` を `false`、`no`、`off`、または `WINDOWS_MCP_DISABLE_FLASH=0` にすると再び有効になります）。
 

@@ -56,6 +56,7 @@ def physical_mouse(owner: Any, code: int, wparam: int, lparam: int) -> int:
         owner._last_point = point
         if active:
             owner._last_physical_event = time.monotonic()
+            owner._last_input_activity = owner._last_physical_event
         if button:
             if button[1]:
                 owner._mouse_down.add(button[0])
@@ -64,11 +65,11 @@ def physical_mouse(owner: Any, code: int, wparam: int, lparam: int) -> int:
         if active:
             owner._queue(("point", data.pt.x, data.pt.y, int(wparam)))
         if owner._suppress and not owner._emergency:
-            # Suppression can start between a forwarded down and its up.
+            # Physical input is never swallowed: it reaches the app and the
+            # coordinator treats it as the person taking control. Only the
+            # stale-lease deadline still fails open here.
             if time.monotonic() > owner._deadline:
                 owner._fail_open()
-            elif not (button and not button[1] and button[0] in owner._delivered_mouse):
-                return 1
     except Exception:
         owner._fail_open()
     result = _user32.CallNextHookEx(owner._mouse_hook, code, wparam, lparam)
@@ -94,6 +95,7 @@ def physical_key(owner: Any, code: int, wparam: int, lparam: int) -> int:
         if data.flags & 0x10:  # LLKHF_INJECTED: AI SendInput stays usable.
             return _user32.CallNextHookEx(owner._key_hook, code, wparam, lparam)
         owner._last_physical_event = time.monotonic()
+        owner._last_input_activity = owner._last_physical_event
         vk = int(data.vkCode)
         down = wparam in (0x100, 0x104)
         # Japanese NLS mode keys report the active input mode and the Korean Hangul/Hanja
@@ -134,10 +136,10 @@ def physical_key(owner: Any, code: int, wparam: int, lparam: int) -> int:
             return 1
         owner._queue(("key",))
         if owner._suppress and not owner._emergency:
+            # Never swallow physical keys: typing during AI control reaches
+            # the app and preempts the synthetic sequence at its checkpoint.
             if time.monotonic() > owner._deadline:
                 owner._fail_open()
-            elif down or vk not in owner._delivered_keys:
-                return 1
     except Exception:
         owner._fail_open()
     result = _user32.CallNextHookEx(owner._key_hook, code, wparam, lparam)
@@ -159,5 +161,6 @@ def raw_input(owner: Any, lparam: int) -> None:
     if not raw[1] and not raw[2]:
         return  # A zero-delta report is device chatter, not user activity.
     owner._last_physical_event = time.monotonic()
+    owner._last_input_activity = owner._last_physical_event
     # Preserve arrival time: queue latency must not join separate gestures.
     owner._queue(("raw", *raw, owner._last_physical_event))

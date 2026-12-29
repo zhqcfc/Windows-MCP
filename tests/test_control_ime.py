@@ -76,14 +76,17 @@ def test_mode_event_is_forwarded_unchanged_without_a_delivered_hold(case, vk, bl
 
 
 @pytest.mark.parametrize("vk", [0xF3, 0xF4])
-def test_mode_event_is_still_suppressed_during_ai_control(case, vk):
+def test_mode_event_is_forwarded_during_ai_control(case, vk):
     owner, _, next_hook = case
     token = owner.begin_call("Move")
-    assert send_key(owner, vk, 0x100) == 1
-    next_hook.assert_not_called()
+    # Physical keys are never swallowed: the mode key reaches the app and
+    # the person takes the desktop, preempting the AI call.
+    assert send_key(owner, vk, 0x100) == 0
+    next_hook.assert_called_once()
     drain(owner)
-    owner.checkpoint(token)
-    assert owner._suppress
+    assert owner.status()["state"] == "user"
+    with pytest.raises(control.ControlBlocked):
+        owner.checkpoint(token)
     assert not owner._pressed
     assert not owner._delivered_keys
     owner.end_call(token)

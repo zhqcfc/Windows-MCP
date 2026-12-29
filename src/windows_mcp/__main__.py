@@ -496,6 +496,7 @@ def _build_mcp() -> FastMCP:
         controller.policy = _control_config.policy
         controller.idle_timeout_seconds = _control_config.idle_timeout_seconds
         controller.consent_countdown_seconds = _control_config.consent_countdown_seconds
+        controller.mouse_takeover_hold_seconds = _control_config.mouse_takeover_hold_seconds
 
         try:
             if controller.enabled:

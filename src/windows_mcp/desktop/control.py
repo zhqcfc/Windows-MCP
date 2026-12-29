@@ -67,6 +67,10 @@ class ControlCoordinator:
         self.call_lease_timeout_seconds = 30.0
         self.policy = "relaxed"
         self.consent_countdown_seconds = 0  # 0 = direct control, no consent dialog
+        # After physical mouse activity the person keeps the desktop this
+        # long; gated calls wait out the hold, then take control directly.
+        # 0 restores immediate retake on the next gated call.
+        self.mouse_takeover_hold_seconds = 5.0
         self._lock = threading.Lock()
         # Granted by the consent prompt; revoked whenever the person takes the desktop.
         self._consented = False
@@ -84,6 +88,7 @@ class ControlCoordinator:
         self._last_physical_event = 0.0  # Written before hook events enter the queue.
         self._last_point: tuple[int, int] | None = None  # Cursor baseline for activity.
         self._last_move = 0.0
+        self._last_input_activity = 0.0  # Last physical mouse/keyboard activity.
         self._motion_since = 0.0
         self._raw_distance = 0.0
         self._raw_device: int | None = None
@@ -222,7 +227,12 @@ class ControlCoordinator:
             else self._state
         )
         last_input = max(self._last_user, self._last_physical_event)
-        wait = max(0.0, last_input + self.idle_timeout_seconds - now) if state == "user" else 0.0
+        if state != "user":
+            wait = 0.0
+        elif self.takes_control_directly():
+            wait = self._mouse_hold_remaining_locked(now)
+        else:
+            wait = max(0.0, last_input + self.idle_timeout_seconds - now)
         return {
             "state": state,
             "generation": self._generation,
@@ -351,6 +361,22 @@ class ControlCoordinator:
         """
         return self.consent_countdown_seconds <= 0
 
+    def _mouse_hold_remaining_locked(self, now: float) -> float:
+        """Seconds until a gated call may retake after physical mouse use."""
+        hold = self.mouse_takeover_hold_seconds
+        if hold <= 0 or self._last_input_activity <= 0:
+            return 0.0
+        if self._last_input_activity < self._input_floor:
+            return 0.0  # Activity the consent floor already discounted.
+        return max(0.0, self._last_input_activity + hold - now)
+
+    def mouse_hold_remaining(self) -> float:
+        """Public hold countdown for the tool gate's bounded wait."""
+        with self._lock:
+            if self._state != "user" or not self.takes_control_directly():
+                return 0.0
+            return self._mouse_hold_remaining_locked(time.monotonic())
+
     def open_consent(self) -> bool:
         """Start a consent prompt if this call would begin a new AI control period."""
         if self.status()["state"] not in ("ready", "user"):
@@ -414,6 +440,7 @@ class ControlCoordinator:
                 and not self._fast_pending
                 and not self._rotating
                 and not self._visual_paused
+                and self._mouse_hold_remaining_locked(now) <= 0
             ):
                 # Direct control: hand the desktop over now, no dialog and no
                 # idle wait. Input from before this moment must not flip the
@@ -784,8 +811,20 @@ class ControlCoordinator:
                     kind in ("key", "point", "raw")
                     and self._last_physical_event >= self._input_floor
                 )
-                if user_input and self._state == "ai" and not self._visual_armed:
-                    # Physical input was delivered while the indicator was not armed.
+                if user_input and kind in ("key", "point", "raw"):
+                    # Physical input (re)starts the takeover hold; continued
+                    # input keeps pushing its end out. Injected AI input is
+                    # filtered in the hooks and never reaches this queue.
+                    stamp = event[4] if kind == "raw" and len(event) > 4 else now
+                    self._last_input_activity = max(self._last_input_activity, stamp)
+                # A physical key or mouse button/wheel during AI control is
+                # the person operating the computer: hand over at once (the
+                # running synthetic sequence preempts at its next checkpoint).
+                # Plain mouse movement keeps the raw-distance threshold below.
+                deliberate = kind == "key" or (
+                    kind == "point" and len(event) > 3 and event[3] != 0x200
+                )
+                if user_input and self._state == "ai" and (deliberate or not self._visual_armed):
                     self._last_user = now
                     changed = self._set_locked("user") or changed
                 # The tick above may expire the AI lease before this queued

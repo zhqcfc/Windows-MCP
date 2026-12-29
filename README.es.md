@@ -709,7 +709,10 @@ enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
 consent_countdown_seconds = 0
+mouse_takeover_hold_seconds = 5.0
 ```
+
+Physical mouse activity holds the desktop for `mouse_takeover_hold_seconds` (5 by default, `0` = immediate retake); continued movement extends the hold.
 
 Por defecto (`consent_countdown_seconds` = `0`) una llamada controlada toma el control directamente sin diálogo; solo se muestran un marco de línea azul y un brillo azul en el cursor, y el destello de captura está apagado (`WINDOWS_MCP_DISABLE_FLASH` en `false`, `no` u `off`, o `WINDOWS_MCP_DISABLE_FLASH=0`, lo reactiva).
 

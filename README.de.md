@@ -709,7 +709,10 @@ enabled = true
 policy = "relaxed"
 idle_timeout_seconds = 10.0
 consent_countdown_seconds = 0
+mouse_takeover_hold_seconds = 5.0
 ```
+
+Physical mouse activity holds the desktop for `mouse_takeover_hold_seconds` (5 by default, `0` = immediate retake); continued movement extends the hold.
 
 Standardmäßig (`consent_countdown_seconds` = `0`) übernimmt ein gesteuerter Aufruf die Kontrolle direkt ohne Dialog; nur ein blauer Linienrahmen und ein blaues Cursor-Leuchten werden gezeigt, und der Screenshot-Blitz ist aus (`WINDOWS_MCP_DISABLE_FLASH` auf `false`, `no` oder `off` bzw. `WINDOWS_MCP_DISABLE_FLASH=0` schaltet ihn wieder ein).
 
