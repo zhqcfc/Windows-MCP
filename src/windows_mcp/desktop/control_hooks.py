@@ -57,6 +57,16 @@ def physical_mouse(owner: Any, code: int, wparam: int, lparam: int) -> int:
         if active:
             owner._last_physical_event = time.monotonic()
             owner._last_input_activity = owner._last_physical_event
+            if button is not None:
+                if owner._suppress:
+                    owner._user_hold = True  # A click/wheel switches at once.
+            else:
+                # Start/extend sustained-move accumulation at hook time so a
+                # status tick cannot flip owner before the queue is consumed.
+                stamp = owner._last_physical_event
+                if owner._move_started <= 0 or stamp - owner._last_move_at > 0.5:
+                    owner._move_started = stamp
+                owner._last_move_at = max(owner._last_move_at, stamp)
         if button:
             if button[1]:
                 owner._mouse_down.add(button[0])
@@ -135,11 +145,17 @@ def physical_key(owner: Any, code: int, wparam: int, lparam: int) -> int:
             owner._queue(("hotkey",))
             return 1
         owner._queue(("key",))
+        if owner._suppress:
+            owner._user_hold = True  # A physical key switches at once.
         if owner._suppress and not owner._emergency:
             # Never swallow physical keys: typing during AI control reaches
             # the app and preempts the synthetic sequence at its checkpoint.
+            # Only the takeover-chord modifiers stay swallowed while AI is
+            # armed, so completing the chord cannot strand them in the app.
             if time.monotonic() > owner._deadline:
                 owner._fail_open()
+            elif _key(vk) in _CHORD - {0x08} and (down or vk not in owner._delivered_keys):
+                return 1
     except Exception:
         owner._fail_open()
     result = _user32.CallNextHookEx(owner._key_hook, code, wparam, lparam)
@@ -162,5 +178,9 @@ def raw_input(owner: Any, lparam: int) -> None:
         return  # A zero-delta report is device chatter, not user activity.
     owner._last_physical_event = time.monotonic()
     owner._last_input_activity = owner._last_physical_event
+    stamp = owner._last_physical_event
+    if owner._move_started <= 0 or stamp - owner._last_move_at > 0.5:
+        owner._move_started = stamp
+    owner._last_move_at = max(owner._last_move_at, stamp)
     # Preserve arrival time: queue latency must not join separate gestures.
     owner._queue(("raw", *raw, owner._last_physical_event))

@@ -18,6 +18,7 @@ def case(monkeypatch):
     owner = control.ControlCoordinator()
     owner._state = "ready"
     owner.idle_timeout_seconds = 3
+    owner.user_control_idle_seconds = 3  # Pin the old idle window.
     return owner, clock, next_hook
 
 

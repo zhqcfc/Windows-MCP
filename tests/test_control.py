@@ -125,6 +125,7 @@ def test_opposite_modifier_release_does_not_clear_held_key(monkeypatch, left, ri
     monkeypatch.setattr(control.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(control._user32, "CallNextHookEx", lambda *args: 7)
     owner = ready_controller()
+    owner.user_control_idle_seconds = 10.0  # Pin the old idle window.
     owner._handle(("key",))
 
     def send(vk, message):
@@ -328,8 +329,11 @@ def test_backspace_repeat_after_modifiers_does_not_trigger_hotkey(monkeypatch):
         data.vkCode = vk
         return owner._physical_key(0, 0x100, ctypes.addressof(data))
 
-    for vk in (0x08, 0x11, 0x12, 0x10, 0x08):
+    # Backspace reaches the app; chord modifiers stay swallowed while armed.
+    assert down(0x08) == 7
+    for vk in (0x11, 0x12, 0x10):
         assert down(vk) == 1
+    assert down(0x08) == 7  # Repeat: no fresh trigger.
     assert not owner._fast_takeover
     assert owner._suppress
 
@@ -349,26 +353,28 @@ def test_injected_key_passes_and_queue_full_fails_open(monkeypatch):
     assert owner._physical_key(-1, 0x100, ctypes.addressof(injected)) == 7
 
 
-def test_physical_move_does_not_pause_ai_before_or_after_queue_processing(monkeypatch):
+def test_physical_move_yields_ai_sequence_but_does_not_switch_owner(monkeypatch):
     owner = ready_controller()
     token = owner.begin_call("Move")
     monkeypatch.setattr(control._user32, "CallNextHookEx", lambda *args: 7)
     data = control._MouseHookData()
     data.pt.x, data.pt.y = 10, 20
-    assert owner._physical_mouse(0, 0x200, ctypes.addressof(data)) == 1
-    owner.checkpoint(token)
+    assert owner._physical_mouse(0, 0x200, ctypes.addressof(data)) == 7  # Forwarded.
+    # The running sequence yields while movement accumulates, but a brief
+    # move alone does not switch owner to the user.
+    with pytest.raises(control.ControlBlocked):
+        owner.checkpoint(token)
     owner._handle(owner._events.get_nowait())
     assert owner.status()["state"] == "ai"
-    owner.checkpoint(token)
 
 
-def test_swallowed_physical_down_does_not_skip_ai_release(monkeypatch):
+def test_forwarded_physical_down_does_not_skip_ai_release(monkeypatch):
     owner = ready_controller()
     owner.begin_call("Drag")
     monkeypatch.setattr(control._user32, "CallNextHookEx", lambda *args: 7)
     data = control._MouseHookData()
-    assert owner._physical_mouse(0, 0x201, ctypes.addressof(data)) == 1
-    assert not owner.physical_mouse_down("left")
+    assert owner._physical_mouse(0, 0x201, ctypes.addressof(data)) == 7  # Forwarded.
+    assert not owner.physical_mouse_down("left")  # Downstream hook swallowed it.
     owner._handle(("hotkey",))
     # Zero means downstream hooks allowed the event to reach the application.
     monkeypatch.setattr(control._user32, "CallNextHookEx", lambda *args: 0)

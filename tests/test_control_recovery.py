@@ -14,6 +14,7 @@ def case(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(control.time, "monotonic", lambda: clock[0])
     owner = control.ControlCoordinator()
+    owner.user_control_idle_seconds = owner.idle_timeout_seconds  # Pin old window.
     owner._state = "user"
     owner._last_user = owner._last_physical_event = 90.0
     owner._pressed.add(0xA4)
@@ -251,11 +252,13 @@ def test_missed_alt_tab_release_between_ai_calls_recovers(case):
     owner._last_physical_event = clock[0]
     owner._handle(("key",))
     owner.end_call(token)
+    owner.user_control_idle_seconds = 10.0  # Pin the old idle window.
     clock[0] += 20
     owner._handle(("tick",))
-    # The physical key handed the desktop to the user; idle since then.
-    assert owner.status()["state"] == "ready"
-    with pytest.raises(control.ControlBlocked, match="PHYSICAL_INPUT_HELD"):
+    # The physical key handed the desktop to the user; the lost releases keep
+    # it there past the idle window until stale-input recovery clears them.
+    assert owner.status()["state"] == "user"
+    with pytest.raises(control.ControlBlocked):
         owner.begin_call("BlockedProbe")
     # A real held key must keep blocking while AI idles; no timeout clears it.
     samples(case, lambda vk: 0x8000, 10)
@@ -264,6 +267,7 @@ def test_missed_alt_tab_release_between_ai_calls_recovers(case):
     assert owner._pressed == {0xA4, 0x09}
     samples(case, lambda vk: 0, 1)
     assert not owner._pressed
+    assert owner.status()["state"] == "ready"
     owner.end_call(owner.begin_call("RecoveredProbe"))
 
 
@@ -403,6 +407,7 @@ def test_takeover_chord_after_an_ai_call_does_not_latch(case, monkeypatch):
     assert not owner._pressed and not owner._quarantine
     assert not owner._fast_takeover
     assert owner.status()["state"] == "user"
+    owner.user_control_idle_seconds = owner.idle_timeout_seconds  # Pin old window.
     clock[0] += owner.idle_timeout_seconds
     assert owner.status()["state"] == "ready"
     token = owner.begin_call("RecoveredProbe")
