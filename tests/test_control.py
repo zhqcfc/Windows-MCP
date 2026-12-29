@@ -216,6 +216,7 @@ def test_user_idle_resumes_at_ten_seconds(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(control.time, "monotonic", lambda: clock[0])
     owner = ready_controller()
+    owner.user_control_idle_seconds = 10.0  # Pin the old idle window.
     owner._handle(("key",))
     assert owner.status()["state"] == "user"
     clock[0] = 109.999
@@ -231,6 +232,7 @@ def test_user_idle_waits_until_held_mouse_is_released(monkeypatch):
     clock = [100.0]
     monkeypatch.setattr(control.time, "monotonic", lambda: clock[0])
     owner = ready_controller()
+    owner.user_control_idle_seconds = 10.0  # Pin the old idle window.
     owner._handle(("key",))
     owner._mouse_down.add(1)
     clock[0] = 111.0
@@ -248,6 +250,7 @@ def test_user_idle_counts_physical_up_before_queue_consumption(monkeypatch):
     monkeypatch.setattr(control.time, "monotonic", lambda: clock[0])
     monkeypatch.setattr(control._user32, "CallNextHookEx", lambda *args: 7)
     owner = ready_controller()
+    owner.user_control_idle_seconds = 10.0  # Pin the old idle window.
     owner._handle(("key",))
     owner._pressed.add(0x41)
     clock[0] = 111.0

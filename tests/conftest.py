@@ -85,3 +85,9 @@ def sample_desktop_state(sample_window):
         active_window=sample_window,
         windows=[sample_window],
     )
+
+
+def pytest_runtest_logreport(report):
+    # Temporary CI diagnostic: surface failing test ids as annotations.
+    if report.failed:
+        print(f"::error title=FAILED::{report.nodeid}")

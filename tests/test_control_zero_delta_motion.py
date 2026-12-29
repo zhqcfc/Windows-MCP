@@ -72,7 +72,8 @@ def test_real_displacement_still_counts_as_activity():
     mouse_event(owner, 401, 300)
     assert owner._last_physical_event > 0
     assert owner._events.get_nowait() == ("point", 401, 300, 0x200)
-    assert owner.status()["state"] == "user"
+    # A brief move is activity but does not switch owner by itself.
+    assert owner.status()["state"] == "ready"
 
 
 def test_button_without_movement_still_counts_as_activity():
@@ -118,14 +119,17 @@ def test_stationary_stream_cannot_hold_an_expired_user_state(monkeypatch):
     """The reported symptom: chatter kept the idle deadline from ever passing."""
     owner = ready_controller()
     owner.idle_timeout_seconds = 10.0
+    owner.user_control_idle_seconds = 10.0
     clock = Clock(1000.0)
     monkeypatch.setattr(control, "time", clock)
     monkeypatch.setattr(control_hooks, "time", clock)
 
-    mouse_event(owner, 400, 300)  # One real event hands control to the user.
+    mouse_event(owner, 400, 300, 0x201)  # A click hands control to the user.
+    owner._mouse_down.clear()
+    owner._handle(owner._events.get_nowait())
     assert owner.status()["state"] == "user"
 
-    while clock.now - owner._last_user < owner.idle_timeout_seconds + 1:
+    while clock.now - owner._last_user < owner.user_control_idle_seconds + 1:
         clock.now += 0.015  # A 15 ms receiver repeat, always at the same point.
         mouse_event(owner, 400, 300)
 

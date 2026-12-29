@@ -860,7 +860,7 @@ class ControlCoordinator:
                 )
                 deliberate = kind == "key" or (
                     kind == "point" and len(event) > 3 and event[3] != 0x200
-                )
+                ) or not self.takes_control_directly()
                 moving = kind == "raw" or (
                     kind == "point" and len(event) > 3 and event[3] == 0x200
                 )
@@ -1521,7 +1521,7 @@ class ControlCoordinator:
                 # Plain mouse movement keeps the raw-distance threshold below.
                 deliberate = kind == "key" or (
                     kind == "point" and len(event) > 3 and event[3] != 0x200
-                )
+                ) or not self.takes_control_directly()
                 if user_input and self._state == "ai" and (deliberate or not self._visual_armed):
                     self._last_user = now
                     changed = self._set_locked("user") or changed
