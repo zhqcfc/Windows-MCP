@@ -90,4 +90,4 @@ def sample_desktop_state(sample_window):
 def pytest_runtest_logreport(report):
     # Temporary CI diagnostic: surface failing test ids as annotations.
     if report.failed:
-        print(f"::error title=FAILED::{report.nodeid}")
+        os.write(1, f"::error title=FAILED::{report.nodeid}\n".encode())
