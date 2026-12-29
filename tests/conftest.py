@@ -86,27 +86,3 @@ def sample_desktop_state(sample_window):
         windows=[sample_window],
     )
 
-
-def _ci_annotate(text):
-    os.write(1, f"::error title=FAILED::{text}\n".encode())
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
-    if summary:
-        with open(summary, "a", encoding="utf-8") as fh:
-            fh.write(f"FAILED {text}\n")
-
-
-def pytest_runtest_logreport(report):
-    # Temporary CI diagnostic: surface failing test ids as annotations.
-    if report.failed:
-        _ci_annotate(f"{report.nodeid} [{report.when}]")
-
-
-def pytest_collectreport(report):
-    if report.failed:
-        _ci_annotate(f"collect {report.nodeid}")
-
-
-def pytest_terminal_summary(terminalreporter):
-    failed = terminalreporter.stats.get("failed", [])
-    errors = terminalreporter.stats.get("error", [])
-    _ci_annotate(f"summary failed={len(failed)} error={len(errors)}")
