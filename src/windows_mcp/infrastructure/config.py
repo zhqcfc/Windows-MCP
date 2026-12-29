@@ -62,6 +62,11 @@ class ControlConfig:
     # Countdown before AI starts a new control period. The default 0 takes
     # control directly with no consent dialog; set 1-60 to opt back into it.
     consent_countdown_seconds: int = 0
+    # Sustained physical mouse movement (seconds) that switches to user
+    # control, and idle seconds after that before AI may retake directly.
+    # Either 0 restores the old immediate behavior for that stage.
+    mouse_takeover_move_seconds: float = 5.0
+    user_control_idle_seconds: float = 30.0
 
 
 @dataclass
@@ -251,6 +256,28 @@ def load_config(path: Path | None) -> WindowsMCPConfig:
             raise ValueError("control.consent_countdown_seconds must be between 0 and 60")
         cfg.control.consent_countdown_seconds = value
 
+    for key, limit in (
+        ("mouse_takeover_move_seconds", 60),
+        ("user_control_idle_seconds", 600),
+    ):
+        if key in control:
+            raw_value = control[key]
+            if isinstance(raw_value, bool) or not isinstance(raw_value, (int, float)):
+                raise ValueError(
+                    f"control.{key} must be a finite number between 0 and {limit}"
+                )
+            try:
+                value = float(raw_value)
+            except OverflowError:
+                raise ValueError(
+                    f"control.{key} must be a finite number between 0 and {limit}"
+                ) from None
+            if not math.isfinite(value) or not 0 <= value <= limit:
+                raise ValueError(
+                    f"control.{key} must be a finite number between 0 and {limit}"
+                )
+            setattr(cfg.control, key, value)
+
     for key in ("mouse_takeover_units", "mouse_takeover_pixels"):
         if key in control:
             value = _strict_int(control[key], f"control.{key}")
@@ -339,6 +366,9 @@ def write_config(cfg: WindowsMCPConfig, path: Path) -> None:
         control_lines.append(f"enabled = {str(ctrl.enabled).lower()}")
     if ctrl.idle_timeout_seconds != default_ctrl.idle_timeout_seconds:
         control_lines.append(f"idle_timeout_seconds = {ctrl.idle_timeout_seconds}")
+    for key in ("mouse_takeover_move_seconds", "user_control_idle_seconds"):
+        if getattr(ctrl, key) != getattr(default_ctrl, key):
+            control_lines.append(f"{key} = {getattr(ctrl, key)}")
     if control_lines:
         lines += ["[control]", *control_lines, ""]
 

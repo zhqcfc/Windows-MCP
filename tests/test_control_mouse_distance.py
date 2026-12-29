@@ -9,6 +9,8 @@ from windows_mcp.desktop import control, control_hooks
 
 def owner_ready():
     owner = control.ControlCoordinator()
+    owner.mouse_takeover_move_seconds = 0  # Legacy distance-threshold mode.
+    owner.user_control_idle_seconds = 0
     owner._state = "ready"
     token = owner.begin_call("Type")
     owner._motion_since = 0.0  # Synthetic arrivals use a small, deterministic epoch.
@@ -123,6 +125,8 @@ async def test_mcp_affine_tool_continues_below_threshold_and_stops_at_threshold(
     from windows_mcp.tools.control_notifications import ControlNotifier, ControlToolGate
 
     owner = control.ControlCoordinator()
+    owner.mouse_takeover_move_seconds = 0  # Legacy distance-threshold mode.
+    owner.user_control_idle_seconds = 0
     owner._state = "ready"
     owner._suppress = True
     mcp = FastMCP("cumulative-mouse-takeover")

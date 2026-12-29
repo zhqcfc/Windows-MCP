@@ -208,6 +208,34 @@ class ControlToolGate(Middleware):
                     self.controller.end_call(token)
             raise
 
+    async def _wait_move_accumulation(self) -> None:
+        """Wait out a sustained-move run, bounded, without fighting the user.
+
+        While the person keeps moving the mouse toward user control the
+        gated call waits (at most the move window plus a grace second). If
+        the run triggers user control, the call fails with USER_CONTROL
+        instead of waiting out the whole user-control idle period; if the
+        movement stops short, the call proceeds to take over directly.
+        """
+        accumulating = getattr(self.controller, "move_accumulation_active", None)
+        hold_remaining = getattr(self.controller, "user_hold_remaining", None)
+        if accumulating is None or hold_remaining is None:
+            return
+        if hold_remaining() > 0:
+            from windows_mcp.desktop.control import ControlBlocked
+
+            raise self._blocked(ControlBlocked("USER_CONTROL", self.controller.status()))
+        if not accumulating():
+            return
+        move = float(getattr(self.controller, "mouse_takeover_move_seconds", 5.0))
+        deadline = time.monotonic() + move + 1.0
+        while accumulating() and time.monotonic() < deadline:
+            await asyncio.sleep(0.05)
+        if hold_remaining() > 0:
+            from windows_mcp.desktop.control import ControlBlocked
+
+            raise self._blocked(ControlBlocked("USER_CONTROL", self.controller.status()))
+
     async def _request_consent(self) -> None:
         """Ask the person before a new control period; raise unless allowed."""
         if self.ask_consent is None or not self.controller.open_consent():
@@ -277,6 +305,7 @@ class ControlToolGate(Middleware):
             except asyncio.TimeoutError:
                 reject_user_state()
         try:
+            await self._wait_move_accumulation()
             await self._request_consent()
             try:
                 token = await self._begin_call(name)

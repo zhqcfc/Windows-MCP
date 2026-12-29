@@ -67,6 +67,12 @@ class ControlCoordinator:
         self.call_lease_timeout_seconds = 30.0
         self.policy = "relaxed"
         self.consent_countdown_seconds = 0  # 0 = direct control, no consent dialog
+        # Sustained physical mouse movement for this long switches to user
+        # control; then user_control_idle_seconds without physical input
+        # must pass before a gated call may retake directly. Either set to
+        # 0 restores the old immediate behavior for that stage.
+        self.mouse_takeover_move_seconds = 5.0
+        self.user_control_idle_seconds = 30.0
         self._lock = threading.Lock()
         # Granted by the consent prompt; revoked whenever the person takes the desktop.
         self._consented = False
@@ -84,6 +90,11 @@ class ControlCoordinator:
         self._last_physical_event = 0.0  # Written before hook events enter the queue.
         self._last_point: tuple[int, int] | None = None  # Cursor baseline for activity.
         self._last_move = 0.0
+        self._last_input_activity = 0.0  # Last physical mouse/keyboard activity.
+        self._move_started = 0.0  # Start of the current sustained-move run.
+        self._last_move_at = 0.0
+        self._user_hold = False  # User control triggered; idle timer running.
+        self._idle_release_at: float | None = None  # Debounced no-task release.
         self._motion_since = 0.0
         self._raw_distance = 0.0
         self._raw_device: int | None = None
@@ -222,7 +233,12 @@ class ControlCoordinator:
             else self._state
         )
         last_input = max(self._last_user, self._last_physical_event)
-        wait = max(0.0, last_input + self.idle_timeout_seconds - now) if state == "user" else 0.0
+        if state != "user":
+            wait = 0.0
+        elif self.takes_control_directly():
+            wait = self._user_hold_remaining_locked(now)
+        else:
+            wait = max(0.0, last_input + self.idle_timeout_seconds - now)
         return {
             "state": state,
             "generation": self._generation,
@@ -312,18 +328,44 @@ class ControlCoordinator:
         recent = (
             stamp > 0 and stamp >= self._input_floor and now - stamp < self.idle_timeout_seconds
         )
-        if self._state == "ready" and recent:
+        if self._state == "ready" and recent and (
+            self._user_hold
+            or not self.takes_control_directly()
+            or self.mouse_takeover_move_seconds <= 0
+        ):
+            # In direct mode a brief mouse move alone does not switch owner;
+            # sustained movement or a key/click triggers user control.
             self._last_user = self._last_physical_event
             return self._set_locked("user")
         if self._state == "ai" and not self._visual_armed and self._physical_takeover_locked():
             self._last_user = now
             return self._set_locked("user")
+        user_timeout = (
+            self.user_control_idle_seconds
+            if self.takes_control_directly()
+            and self._user_hold
+            and self.user_control_idle_seconds > 0
+            else self.idle_timeout_seconds
+        )
         if (
             self._state == "user"
             and not self._pressed
             and not self._mouse_down
-            and now - max(self._last_user, self._last_physical_event) >= self.idle_timeout_seconds
+            and now - max(self._last_user, self._last_physical_event) >= user_timeout
         ):
+            self._user_hold = False
+            self._move_started = 0.0
+            return self._set_locked("ready")
+        if (
+            self._state == "ai"
+            and self._active_calls == 0
+            and self.takes_control_directly()
+            and self._idle_release_at is not None
+            and now >= self._idle_release_at
+        ):
+            # No task, no control: release after a short debounce so rapid
+            # consecutive calls do not flicker the blue frame.
+            self._idle_release_at = None
             return self._set_locked("ready")
         if (
             self._state == "ai"
@@ -334,7 +376,8 @@ class ControlCoordinator:
         ):
             # Time-bound the input suppression lease when an in-flight call stalls.
             return self._set_locked("ready")
-        # Otherwise AI control ends on release(), a user takeover, or shutdown.
+        # Otherwise AI control ends on release(), a user takeover, the
+        # debounced no-task release above, or shutdown.
         return False
 
     def would_ask(self) -> bool:
@@ -350,6 +393,52 @@ class ControlCoordinator:
         ``idle_timeout_seconds`` of inactivity.
         """
         return self.consent_countdown_seconds <= 0
+
+    def _user_hold_remaining_locked(self, now: float) -> float:
+        """Seconds of user control left before a gated call may retake."""
+        idle = self.user_control_idle_seconds
+        if not self._user_hold or idle <= 0 or self._last_input_activity <= 0:
+            return 0.0
+        if self._last_input_activity < self._input_floor:
+            return 0.0  # Activity the consent floor already discounted.
+        return max(0.0, self._last_input_activity + idle - now)
+
+    def user_hold_remaining(self) -> float:
+        """Public user-control countdown for the tool gate."""
+        with self._lock:
+            if not self.takes_control_directly():
+                return 0.0
+            return self._user_hold_remaining_locked(time.monotonic())
+
+    def _accumulating_locked(self, now: float) -> bool:
+        """Whether sustained mouse movement is building toward user control."""
+        return bool(
+            self.takes_control_directly()
+            and self.mouse_takeover_move_seconds > 0
+            and not self._user_hold
+            and self._move_started > 0
+            and now - self._last_move_at <= 0.5
+        )
+
+    def move_accumulation_active(self) -> bool:
+        with self._lock:
+            return self.takes_control_directly() and self._accumulating_locked(
+                time.monotonic()
+            )
+
+    def _note_move_locked(self, stamp: float) -> bool:
+        """Track sustained movement; True when it triggers user control.
+
+        Gaps under 0.5 s (the existing raw-motion segment gap) do not break
+        the run; a longer pause restarts the accumulation.
+        """
+        if self._move_started <= 0 or stamp - self._last_move_at > 0.5:
+            self._move_started = stamp
+        self._last_move_at = max(self._last_move_at, stamp)
+        return (
+            self.mouse_takeover_move_seconds > 0
+            and stamp - self._move_started >= self.mouse_takeover_move_seconds
+        )
 
     def open_consent(self) -> bool:
         """Start a consent prompt if this call would begin a new AI control period."""
@@ -414,6 +503,8 @@ class ControlCoordinator:
                 and not self._fast_pending
                 and not self._rotating
                 and not self._visual_paused
+                and self._user_hold_remaining_locked(now) <= 0
+                and not self._accumulating_locked(now)
             ):
                 # Direct control: hand the desktop over now, no dialog and no
                 # idle wait. Input from before this moment must not flip the
@@ -452,6 +543,7 @@ class ControlCoordinator:
                 if self._set_locked("ai"):
                     self._visual_event_stamp = baseline
                     changed = True
+                self._idle_release_at = None
                 self._active_calls += 1
                 if self._active_call_since is None:
                     self._active_call_since = now
@@ -483,6 +575,7 @@ class ControlCoordinator:
                 or self._rotating
                 or self._emergency
                 or not self._suppress
+                or self._accumulating_locked(time.monotonic())
             ):
                 status = self._snapshot_locked(time.monotonic())
                 status["executed_steps"] = get_step_count()
@@ -515,11 +608,19 @@ class ControlCoordinator:
     def physical_mouse_down(self, button: str) -> bool:
         return {"left": 1, "right": 2, "middle": 3}[button] in self._delivered_mouse
 
+    # Seconds after the last task ends before control is released. Short
+    # enough that the frame goes out promptly, long enough that back-to-back
+    # calls do not flicker it.
+    idle_release_seconds = 0.8
+
     def end_call(self, token: int) -> None:
         with self._lock:
             self._active_calls = max(0, self._active_calls - 1)
             if self._active_calls == 0:
                 self._active_call_since = None
+                if self._state == "ai" and self.takes_control_directly():
+                    self._idle_release_at = time.monotonic() + self.idle_release_seconds
+                    self._release_requested.set()  # Wake the worker to tick it.
 
     def release(self) -> dict:
         """End AI control at the agent's request; a running call stops at its next checkpoint."""
@@ -784,8 +885,28 @@ class ControlCoordinator:
                     kind in ("key", "point", "raw")
                     and self._last_physical_event >= self._input_floor
                 )
-                if user_input and self._state == "ai" and not self._visual_armed:
-                    # Physical input was delivered while the indicator was not armed.
+                deliberate = kind == "key" or (
+                    kind == "point" and len(event) > 3 and event[3] != 0x200
+                ) or not self.takes_control_directly()
+                moving = kind == "raw" or (
+                    kind == "point" and len(event) > 3 and event[3] == 0x200
+                )
+                triggered = False
+                if user_input and kind in ("key", "point", "raw"):
+                    # Physical activity refreshes the user-control idle
+                    # timer. Injected AI input is filtered in the hooks and
+                    # never reaches this queue.
+                    stamp = event[4] if kind == "raw" and len(event) > 4 else now
+                    self._last_input_activity = max(self._last_input_activity, stamp)
+                    if moving and stamp >= self._input_floor:
+                        triggered = self._note_move_locked(stamp)
+                    if deliberate or triggered:
+                        # A key/click switches at once; mouse movement only
+                        # after mouse_takeover_move_seconds of sustained use.
+                        self._user_hold = True
+                if user_input and self._state == "ai" and (
+                    deliberate or triggered or not self._visual_armed
+                ):
                     self._last_user = now
                     changed = self._set_locked("user") or changed
                 # The tick above may expire the AI lease before this queued
@@ -794,10 +915,18 @@ class ControlCoordinator:
                     self._last_user = now
                     changed = self._set_locked("user") or changed
                     self._fast_takeover = False
-                elif user_input and self._state in ("ready", "user"):
+                elif user_input and self._state in ("ready", "user") and (
+                    deliberate or triggered or self._user_hold
+                ):
                     self._last_user = now
                     changed = self._set_locked("user") or changed
-                elif kind == "raw" and self._state == "ai":
+                elif (
+                    kind == "raw"
+                    and self._state == "ai"
+                    and self.mouse_takeover_move_seconds <= 0
+                ):
+                    # Legacy distance threshold, only when sustained-move
+                    # takeover is disabled.
                     device, dx, dy = event[1:4]
                     stamp = event[4] if len(event) > 4 else now
                     if (dx or dy) and stamp >= max(self._motion_since, self._input_floor):
@@ -805,16 +934,15 @@ class ControlCoordinator:
                             self._raw_distance = 0.0
                         self._raw_device = device
                         self._last_move = stamp
-                        # Sum path length, not signed displacement. Keep motion
-                        # in native device units; hook coordinates include AI
-                        # cursor movement and must not contribute a second time.
                         self._raw_distance += math.hypot(dx, dy)
                         if self._raw_distance >= self.mouse_takeover_units:
                             self._last_user = now
+                            self._user_hold = True
                             changed = self._set_locked("user") or changed
             result = self._snapshot_locked(now)
         if changed:
             self._notify(result)
+        return result
 
     def _install_hooks(self, instance) -> None:
         mouse = _user32.SetWindowsHookExW(14, self._mouse_callback, instance, 0)

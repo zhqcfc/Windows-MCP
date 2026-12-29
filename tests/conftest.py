@@ -85,3 +85,4 @@ def sample_desktop_state(sample_window):
         active_window=sample_window,
         windows=[sample_window],
     )
+
