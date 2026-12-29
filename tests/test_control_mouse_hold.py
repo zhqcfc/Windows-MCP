@@ -135,7 +135,9 @@ def test_physical_key_during_ai_control_is_forwarded_and_takes_over(monkeypatch)
     data = control._KeyHookData()
     data.vkCode = 0x41
     assert owner._physical_key(0, 0x100, ctypes.addressof(data)) == 7
-    owner._handle(owner._events.get_nowait())
+    assert owner._physical_key(0, 0x101, ctypes.addressof(data)) == 7
+    while not owner._events.empty():
+        owner._handle(owner._events.get_nowait())
     assert owner.status()["state"] == "user"
     with pytest.raises(ControlBlocked, match="CONTROL_PREEMPTED"):
         owner.checkpoint(token)
@@ -144,7 +146,6 @@ def test_physical_key_during_ai_control_is_forwarded_and_takes_over(monkeypatch)
     with pytest.raises(ControlBlocked, match="USER_CONTROL"):
         owner.begin_call("Click")
     clock[0] += 1.1
-    owner._pressed.clear()
     owner.end_call(owner.begin_call("Click"))
 
 

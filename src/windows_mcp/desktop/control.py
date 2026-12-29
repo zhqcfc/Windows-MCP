@@ -331,7 +331,6 @@ class ControlCoordinator:
             self._user_hold
             or not self.takes_control_directly()
             or self.mouse_takeover_move_seconds <= 0
-            or self._move_started <= 0  # Key/click activity, not mouse movement.
         ):
             # In direct mode a brief mouse move alone does not switch owner;
             # sustained movement or a key/click triggers user control.
@@ -401,7 +400,8 @@ class ControlCoordinator:
     def _accumulating_locked(self, now: float) -> bool:
         """Whether sustained mouse movement is building toward user control."""
         return bool(
-            self.mouse_takeover_move_seconds > 0
+            self.takes_control_directly()
+            and self.mouse_takeover_move_seconds > 0
             and not self._user_hold
             and self._move_started > 0
             and now - self._last_move_at <= 0.5

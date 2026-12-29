@@ -80,8 +80,11 @@ def test_button_without_movement_still_counts_as_activity():
     owner = ready_controller()
     prime(owner)
     mouse_event(owner, 400, 300, 0x201)  # WM_LBUTTONDOWN at the same point.
-    assert owner._events.get_nowait() == ("point", 400, 300, 0x201)
+    event = owner._events.get_nowait()
+    assert event == ("point", 400, 300, 0x201)
     assert owner._mouse_down == {1}
+    owner._mouse_down.clear()
+    owner._handle(event)
     assert owner.status()["state"] == "user"
 
 
