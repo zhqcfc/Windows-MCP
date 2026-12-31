@@ -1273,9 +1273,32 @@ def _resolve_program() -> list[str]:
     """Return the argv prefix to invoke `windows-mcp serve` from Task Scheduler.
 
     Uses the running interpreter so the wrapper always targets this exact
-    installation, regardless of what (if anything) is on PATH.
+    installation, regardless of what (if anything) is on PATH. Prefers the
+    sibling ``pythonw.exe`` when present: it has no console subsystem, so the
+    background server can never allocate a visible cmd window at logon, even
+    if the headless conhost wrapper is bypassed by an older task definition.
     """
-    return [sys.executable, "-m", "windows_mcp"]
+    executable = Path(sys.executable)
+    if executable.name.casefold() == "python.exe":
+        windowless = executable.with_name("pythonw.exe")
+        if windowless.exists():
+            executable = windowless
+    return [str(executable), "-m", "windows_mcp"]
+
+
+def _task_runs_hidden() -> bool:
+    """Return True if the installed scheduled task already starts without a window.
+
+    Tasks registered by older versions execute the .cmd wrapper directly and
+    leave a visible console open for the whole session. ``install`` checks
+    this so an upgrade re-registers such a task hidden instead of reporting
+    "already installed" and keeping the visible window at every logon.
+    """
+    result = _schtasks("/Query", "/TN", _TASK_NAME, "/XML")
+    if result.returncode != 0:
+        return False
+    xml = (result.stdout or "").casefold()
+    return "conhost" in xml and "--headless" in xml
 
 
 def _build_start_script(program_args: list[str]) -> str:
@@ -1411,9 +1434,14 @@ def install(transport: str, host: str, port: int, force: bool) -> None:
     """Install windows-mcp as a scheduled task that starts at login."""
     query = _schtasks("/Query", "/TN", _TASK_NAME)
     if query.returncode == 0 and not force:
-        click.echo(f"Scheduled task '{_TASK_NAME}' is already installed.")
-        click.echo("Use --force to reinstall.")
-        return
+        if _task_runs_hidden():
+            click.echo(f"Scheduled task '{_TASK_NAME}' is already installed.")
+            click.echo("Use --force to reinstall.")
+            return
+        click.echo(
+            f"Scheduled task '{_TASK_NAME}' starts with a visible console window; "
+            "re-registering it hidden."
+        )
 
     # Deleting a task does not stop its program, and the old server would keep the port. Stop
     # it before the start script changes, since cmd.exe reads a batch file while it runs.

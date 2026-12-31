@@ -30,3 +30,34 @@ def test_task_action_uses_headless_conhost(monkeypatch):
 def test_headless_argument_quotes_paths_with_spaces():
     arg = cli._headless_task_argument(r"C:\Users\John Doe\.windows-mcp\start-server.cmd")
     assert arg == r'--headless cmd.exe /c "C:\Users\John Doe\.windows-mcp\start-server.cmd"'
+
+
+def test_resolve_program_prefers_pythonw(monkeypatch, tmp_path):
+    """pythonw.exe has no console subsystem, so no cmd window can appear at logon."""
+    (tmp_path / "python.exe").touch()
+    (tmp_path / "pythonw.exe").touch()
+    monkeypatch.setattr(cli.sys, "executable", str(tmp_path / "python.exe"))
+    assert cli._resolve_program() == [str(tmp_path / "pythonw.exe"), "-m", "windows_mcp"]
+
+
+def test_resolve_program_without_pythonw(monkeypatch, tmp_path):
+    (tmp_path / "python.exe").touch()
+    monkeypatch.setattr(cli.sys, "executable", str(tmp_path / "python.exe"))
+    assert cli._resolve_program() == [str(tmp_path / "python.exe"), "-m", "windows_mcp"]
+
+
+def test_task_runs_hidden_detects_old_visible_task(monkeypatch):
+    def fake_schtasks(*args):
+        assert args[-1] == "/XML"
+        return subprocess.CompletedProcess(args, 0, "<Exec><Command>cmd.exe</Command></Exec>", "")
+
+    monkeypatch.setattr(cli, "_schtasks", fake_schtasks)
+    assert cli._task_runs_hidden() is False
+
+
+def test_task_runs_hidden_detects_headless_task(monkeypatch):
+    xml = "<Exec><Command>conhost.exe</Command><Arguments>--headless cmd.exe /c x</Arguments></Exec>"
+    monkeypatch.setattr(
+        cli, "_schtasks", lambda *a: subprocess.CompletedProcess(a, 0, xml, "")
+    )
+    assert cli._task_runs_hidden() is True
