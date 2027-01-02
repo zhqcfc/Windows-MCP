@@ -101,7 +101,7 @@ Workflow:
   Snapshot; use Shortcut for key combinations. Convert image pixels to screen coordinates with the scale and origin
   printed in the capture response.
 - Use WaitFor instead of repeated Snapshots when waiting for text, a window, or an element.
-- Pass display=[i] or region=[l, t, r, b] to capture less and save tokens.
+- Pass window="name" to capture one window, or display=[i] or region=[l, t, r, b], to save tokens.
 - AI control lasts until released: call ControlStatus with release=true when the desktop
   work is done or before waiting on the user. If the user takes back control, stop and
   check ControlStatus; do not fight the user for the mouse or keyboard.
@@ -351,6 +351,7 @@ def _build_mcp() -> FastMCP:
     except ModuleNotFoundError as exc:
         _exit_missing_dependency(exc)
     from windows_mcp.tools.control_notifications import ControlNotifier, ControlToolGate
+    from windows_mcp.infrastructure.audit import AuditLogMiddleware, audit_log_path
     from windows_mcp.desktop.control import describe_failure, get_controller
     from windows_mcp.desktop import control_overlay
 
@@ -532,6 +533,9 @@ def _build_mcp() -> FastMCP:
                             control_loop = None
 
     _mcp = FastMCP(name="windows-mcp", instructions=instructions, lifespan=lifespan)
+    if (audit_path := audit_log_path()) is not None:
+        # Outermost, so calls refused by the control gate are recorded too.
+        _mcp.add_middleware(AuditLogMiddleware(audit_path))
     skills_root = Path(__file__).parent / "skills"
     if skills_root.is_dir():
         _mcp.add_provider(SkillsDirectoryProvider(skills_root))
@@ -616,44 +620,16 @@ class _LegacyAwareGroup(click.Group):
 def _apply_tool_filter(
     mcp, explicit_tools: list[str] | None, exclude_tools: list[str] | None
 ) -> None:
-    """Remove disabled tools from the MCP registry.
+    """Remove disabled tools from the MCP registry, so that clients can neither list nor call them.
 
     Names match registered tool names ignoring case. A name that matches none
     raises ``click.ClickException`` instead of being skipped, which would leave
     an excluded tool enabled or drop a requested one.
     """
-    tool_mgr = getattr(mcp, "_tool_manager", None)
-    tools_dict = getattr(tool_mgr, "_tools", None)
-    if tools_dict is None:
-        provider = getattr(mcp, "_local_provider", None)
-        components = getattr(provider, "_components", {})
-        tools_dict = {
-            (getattr(v, "name", None) or k.split(":", 1)[1].split("@", 1)[0]): k
-            for k, v in components.items()
-            if isinstance(k, str) and k.startswith("tool:")
-        }
-
-        def _remove(name):
-            keys = [
-                k
-                for k, v in components.items()
-                if isinstance(k, str)
-                and k.startswith("tool:")
-                and (
-                    getattr(components[k], "name", None) == name
-                    or k.split(":", 1)[1].split("@", 1)[0] == name
-                )
-            ]
-            for k in keys:
-                components.pop(k, None)
-
-        registered = set(tools_dict.keys())
-    else:
-
-        def _remove(name):
-            tools_dict.pop(name, None)
-
-        registered = set(tools_dict.keys())
+    provider = mcp.local_provider
+    registered = {
+        component.name for key, component in provider._components.items() if key.startswith("tool:")
+    }
 
     by_name = {name.lower(): name for name in registered}
     requested = explicit_tools or exclude_tools or []
@@ -664,13 +640,12 @@ def _apply_tool_filter(
         )
 
     if explicit_tools:
-        keep = {by_name[t.lower()] for t in explicit_tools}
-        keep.add("ControlStatus")
-        for name in registered - keep:
-            _remove(name)
-    elif exclude_tools:
-        for name in {by_name[t.lower()] for t in exclude_tools} - {"ControlStatus"}:
-            _remove(name)
+        disabled = registered - {by_name[t.lower()] for t in explicit_tools}
+    else:
+        disabled = {by_name[t.lower()] for t in requested}
+    for name in disabled - {"ControlStatus"}:
+        # Through FastMCP and not by hand: it looks up a call in another index than the list (#901).
+        provider.remove_tool(name)
     logger.debug("Tool filter applied: explicit=%s exclude=%s", explicit_tools, exclude_tools)
 
 
@@ -1091,10 +1066,13 @@ def serve(
     # Applied automatically for loopback binds; skipped for 0.0.0.0/:: (too broad)
     # and when allow_insecure_remote is set.
     if transport != Transport.STDIO.value and not allow_insecure_remote:
+        host_header = _client_host(host)
         if is_loopback_host(host):
             computed_allowed_hosts: list[str] | None = ["localhost", "127.0.0.1", "[::1]"]
+            if host_header.lower() not in computed_allowed_hosts:
+                computed_allowed_hosts.append(host_header)
         elif host not in ("0.0.0.0", "::", ""):
-            computed_allowed_hosts = [host]
+            computed_allowed_hosts = [host_header]
         else:
             computed_allowed_hosts = None
     else:
@@ -1407,9 +1385,12 @@ def _register_task_powershell(task_name: str, script_path: str) -> subprocess.Co
     Without an ExecutionTimeLimit of zero, Task Scheduler ends the task after 72 hours, while
     the server keeps running without it.
     """
+    from windows_mcp.powershell.utils import ps_quote
+
+    # The script is in the profile folder, whose name can have an apostrophe (O'Brien).
     ps = (
         f"$action  = New-ScheduledTaskAction -Execute 'conhost.exe'"
-        f" -Argument '{_headless_task_argument(script_path)}';"
+        f" -Argument {ps_quote(_headless_task_argument(script_path))};"
         f"$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME;"
         f"$set     = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries"
         f" -ExecutionTimeLimit ([TimeSpan]::Zero);"

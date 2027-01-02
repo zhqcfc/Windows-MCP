@@ -14,7 +14,7 @@ from fastmcp.utilities.types import Image
 from textwrap import dedent
 from windows_mcp.desktop.service import Desktop, Size
 from windows_mcp.desktop.utils import remove_private_use_chars, repair_surrogates
-from windows_mcp.desktop.views import DesktopState
+from windows_mcp.desktop.views import DesktopState, Status
 from windows_mcp.desktop.window_list import windows_to_string
 
 
@@ -167,6 +167,7 @@ def capture_desktop_state(
     max_tree_elements: int | None = None,
     encode_screenshot: bool = True,
     keep_screenshot_image: bool = False,
+    window: int | str | None = None,
 ):
     profile_enabled = _snapshot_profile_enabled()
     profile_started_at = time.perf_counter()
@@ -201,6 +202,7 @@ def capture_desktop_state(
         # so the labels of the last Snapshot that did stay valid.
         update_labels=use_ui_tree,
         max_tree_elements=max_tree_elements,
+        window=window,
     )
     _log_capped_scale(scale, desktop_state, max_image_size)
     if profile_enabled:
@@ -209,12 +211,20 @@ def capture_desktop_state(
 
     if use_ui_tree:
         semantic_tree = desktop_state.tree_state.semantic_tree_to_string()
+    else:
+        semantic_tree = UI_TREE_NOT_LISTED
+    captured_window = None if window in (None, "") else desktop_state.captured_window
+    if captured_window is not None:
+        # Only this window was looked at: active_window names it, windows its other matches.
+        others = [w for w in desktop_state.window_list if w is not captured_window]
+        active_window = windows_to_string([captured_window])
+        windows = windows_to_string(others) if others else ""
+    elif use_ui_tree:
         windows = desktop_state.windows_to_string()
         active_window = desktop_state.active_window_to_string()
     else:
         # The fast path reads the windows with Win32 and never walks the UI tree (see
         # Desktop.get_state), so an empty tree means "not looked at", not "there are none".
-        semantic_tree = UI_TREE_NOT_LISTED
         window_list = desktop_state.window_list
         if window_list is None:
             windows = active_window = WINDOWS_NOT_LISTED
@@ -230,7 +240,9 @@ def capture_desktop_state(
 
     screenshot_bytes = None
     screenshot_image = None
+    image_size = None
     if use_vision and desktop_state.screenshot is not None:
+        image_size = desktop_state.screenshot.size
         if encode_screenshot:
             screenshot_bytes = encode_screenshot_png(desktop_state.screenshot)
         if keep_screenshot_image or not encode_screenshot:
@@ -266,7 +278,9 @@ def capture_desktop_state(
         "all_desktops": all_desktops,
         "screenshot_bytes": screenshot_bytes,
         "screenshot_image": screenshot_image,
+        "image_size": image_size,
         "use_ui_tree": use_ui_tree,
+        "captured_window": captured_window,
     }
 
 
@@ -284,6 +298,7 @@ def build_snapshot_response(
     active_desktop = capture_result["active_desktop"]
     all_desktops = capture_result["all_desktops"]
     screenshot_bytes = capture_result["screenshot_bytes"]
+    captured_window = capture_result.get("captured_window")
 
     # Some applications (e.g. VS Code) embed Unicode Private Use Area characters in the
     # Automation Element Name property of certain UI elements (e.g. navigation bar items in VS Code).
@@ -308,22 +323,39 @@ def build_snapshot_response(
         )
 
     metadata_text = f"Cursor Position: {desktop_state.cursor_position}\n"
-    if desktop_state.screenshot_original_size:
+    minimized_capture = captured_window is not None and captured_window.status == Status.MINIMIZED
+    if desktop_state.screenshot_original_size and not minimized_capture:
         orig = desktop_state.screenshot_original_size
         scale = desktop_state.screenshot_scale or 1.0
         origin_x, origin_y = _image_origin(desktop_state)
         origin = f"({origin_x},{origin_y})"
+        # Resizing rounds each dimension down independently, even for a uniform scale.
+        raw_width, raw_height = capture_result.get("image_size") or (
+            int(orig.width * scale),
+            int(orig.height * scale),
+        )
+        width, height = max(1, int(raw_width)), max(1, int(raw_height))
+        x, y = min(200, width - 1), min(150, height - 1)
+        sx, sy = round(x * orig.width / width), round(y * orig.height / height)
+        example = (
+            f"(e.g. image pixel ({x}, {y}) → screen coordinate ({origin_x + sx}, {origin_y + sy}))"
+        )
         if scale < 1.0:
-            coord_scale = round(1.0 / scale, 6)
+            fx, fy = round(orig.width / width, 6), round(orig.height / height, 6)
+            coord_scale = fx if fx == fy else f"(x: {fx}, y: {fy})"
+            conversion = (
+                f"multiply every image pixel coordinate by {fx}"
+                if fx == fy
+                else f"multiply image x by {fx} and y by {fy}"
+            )
             add_origin = ""
             if (origin_x, origin_y) != (0, 0):
                 add_origin = f", then add {origin}, the screen coordinate of image pixel (0, 0),"
             metadata_text += (
                 f"Screenshot Original Size: {orig.to_string()}\n"
                 f"Screenshot Coordinate Scale: {coord_scale} "
-                f"— image pixels are downscaled; multiply every image pixel coordinate by "
-                f"{coord_scale}{add_origin} before passing to Click, Move, Scroll, or any loc= argument "
-                f"(e.g. image pixel (200, 150) → screen coordinate ({origin_x + round(200 * coord_scale)}, {origin_y + round(150 * coord_scale)}))\n"
+                f"— image pixels are downscaled; {conversion}{add_origin} before passing to "
+                f"Click, Move, Scroll, or any loc= argument {example}\n"
             )
         else:
             metadata_text += f"Screenshot Size: {orig.to_string()}\n"
@@ -332,7 +364,7 @@ def build_snapshot_response(
                     f"Screenshot Origin: {origin} — image pixel (0, 0) is screen coordinate {origin}; "
                     f"add {origin} to every image pixel coordinate before passing to Click, Move, "
                     f"Scroll, or any loc= argument "
-                    f"(e.g. image pixel (200, 150) → screen coordinate ({origin_x + 200}, {origin_y + 150}))\n"
+                    f"{example}\n"
                 )
     if desktop_state.available_displays:
         metadata_text += "Visible Displays: "
@@ -345,7 +377,7 @@ def build_snapshot_response(
     if desktop_state.screenshot_region:
         metadata_text += f"Screenshot Region: {desktop_state.screenshot_region.xyxy_to_string()}\n"
         metadata_text += "Coordinate Space: Virtual desktop coordinates\n"
-        if include_ui_details and capture_result["use_ui_tree"]:
+        if captured_window is None and include_ui_details and capture_result["use_ui_tree"]:
             metadata_text += (
                 "UI Tree Scope: Region-filtered. Windows and UI elements outside this region "
                 "are omitted. Omit region and display to inspect the full desktop.\n"
@@ -357,7 +389,15 @@ def build_snapshot_response(
     if ui_detail_note:
         metadata_text += f"{ui_detail_note}\n"
 
-    response_text = dedent(f'''
+    if captured_window is not None:
+        notes = "".join(f"{note}\n" for note in desktop_state.capture_notes)
+        response_text = (
+            f"{metadata_text}{repair_surrogates(notes)}\nCaptured Window:\n{active_window}\n"
+        )
+        if windows:
+            response_text += f"\nOther Matches:\n{windows}\n"
+    else:
+        response_text = dedent(f'''
     {metadata_text}
     Active Desktop:
     {active_desktop}
