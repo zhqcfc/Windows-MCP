@@ -87,8 +87,8 @@ def test_scroll_applies_trailing_wait_only_on_final_notch(
         service._ACTION_SETTLE_SECONDS,
     ]
     assert [c[2]["interval"] for c in wheel_calls] == [0.01] * 4
-    # 1 initial checkpoint before validation + 4 per-notch checkpoints
-    assert owner.checkpoints == 5
+    # Horizontal scrolling checks again inside the capture guard before pressing Shift.
+    assert owner.checkpoints == (6 if scroll_type == "horizontal" else 5)
     assert owner.steps == 4
 
 
@@ -114,8 +114,8 @@ def test_scroll_single_notch_uses_short_trailing_settle(
 def test_horizontal_scroll_releases_shift_when_preempted_mid_loop(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # Checkpoint 1: entry, Checkpoint 2: tick 1, Checkpoint 3: tick 2 -> preempt
-    owner = _StubOwner(fail_on_checkpoint=3)
+    # Entry, guard, first notch, then preemption before the second notch.
+    owner = _StubOwner(fail_on_checkpoint=4)
     desktop, calls = _make_desktop(monkeypatch, owner)
 
     with pytest.raises(RuntimeError, match="CONTROL_PREEMPTED"):
